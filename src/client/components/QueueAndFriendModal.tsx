@@ -293,19 +293,24 @@ function FriendDuelDialogBody({
   const [joinCode, setJoinCode] = useState((initialJoinCode ?? '').toUpperCase());
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const isLiveServer = apiClient.isLiveMultiplayerActive();
   const [offlineHintCode, setOfflineHintCode] = useState<string | null>(null);
-  const showOfflineHint = Boolean(room && offlineHintCode === room.code);
+  const showOfflineHint = Boolean(room && !isLiveServer && offlineHintCode === room.code);
+  const matchedDoneRef = useRef(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (room && !matchedDoneRef.current) {
+          void apiClient.leaveRoom(room.code).catch(() => undefined);
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, room]);
 
   useEffect(() => {
     if (!room) return;
@@ -341,12 +346,22 @@ function FriendDuelDialogBody({
     if (!room) return;
     let active = true;
 
+    const handleMatched = (m: MatchState) => {
+      if (!active || matchedDoneRef.current) return;
+      matchedDoneRef.current = true;
+      onMatched(m);
+    };
+
+    const unsubWs = apiClient.subscribeRoom(room.code, {
+      onMatched: handleMatched,
+    });
+
     const poll = window.setInterval(() => {
       void apiClient
         .getRoomStatus(room.code)
         .then((res) => {
-          if (active && res.match) {
-            onMatched(res.match);
+          if (res.match) {
+            handleMatched(res.match);
           }
         })
         .catch(() => undefined);
@@ -354,6 +369,7 @@ function FriendDuelDialogBody({
 
     return () => {
       active = false;
+      unsubWs();
       window.clearInterval(poll);
     };
   }, [room, userId, onMatched]);
@@ -419,7 +435,12 @@ function FriendDuelDialogBody({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  if (room && !matchedDoneRef.current) {
+                    void apiClient.leaveRoom(room.code).catch(() => undefined);
+                  }
+                  onClose();
+                }}
                 className="btn btn-ghost btn-sm px-2 text-xs"
                 aria-label="Back"
                 data-testid="nav-back-btn"
@@ -429,7 +450,12 @@ function FriendDuelDialogBody({
               </button>
               <button
                 type="button"
-                onClick={onHome ?? onClose}
+                onClick={() => {
+                  if (room && !matchedDoneRef.current) {
+                    void apiClient.leaveRoom(room.code).catch(() => undefined);
+                  }
+                  (onHome ?? onClose)();
+                }}
                 className="btn btn-ghost btn-sm px-2 text-xs"
                 aria-label="Home"
                 data-testid="nav-home-btn"
@@ -440,7 +466,12 @@ function FriendDuelDialogBody({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                if (room && !matchedDoneRef.current) {
+                  void apiClient.leaveRoom(room.code).catch(() => undefined);
+                }
+                onClose();
+              }}
               className="btn btn-ghost btn-sm px-2"
               aria-label="Close"
             >
@@ -543,7 +574,9 @@ function FriendDuelDialogBody({
                 </div>
                 <div className="flex items-center justify-center gap-2 pt-1 text-xs font-semibold text-ink-2">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                  Waiting for friend to open link (60s ready lobby)...
+                  {isLiveServer
+                    ? 'Live lobby open — waiting for friend to join...'
+                    : 'Waiting for friend to open link (60s ready lobby)...'}
                 </div>
                 {showOfflineHint && (
                   <div

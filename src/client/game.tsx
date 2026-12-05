@@ -922,72 +922,73 @@ export function App() {
           data.inviteRoomCode ??
           initialUrlTokens.roomCode;
         if (inviteCode && !autoLaunchRanRef.current) {
-          autoLaunchRanRef.current = true;
           if (!data.profile) {
+            autoLaunchRanRef.current = true;
             setSharedRoomCode(inviteCode);
             handleRequireLogin();
             return;
           }
           const viewerProf = data.profile;
-          void apiClient
-            .getRoomStatus(inviteCode)
-            .then(async (statusRes) => {
-              if (!active) return;
-              if (
-                statusRes.match &&
-                statusRes.match.playerIds.includes(viewerProf.userId) &&
-                statusRes.match.status !== 'cancelled' &&
-                statusRes.match.status !== 'finished'
-              ) {
+          try {
+            const statusRes = await apiClient.getRoomStatus(inviteCode);
+            if (!active) return;
+            autoLaunchRanRef.current = true;
+            if (
+              statusRes.match &&
+              statusRes.match.playerIds.includes(viewerProf.userId) &&
+              statusRes.match.status !== 'cancelled' &&
+              statusRes.match.status !== 'finished'
+            ) {
+              setScreen({
+                kind: 'arena',
+                session: { kind: 'live-match', match: statusRes.match, viewer: viewerProf },
+              });
+              return;
+            }
+            if (
+              statusRes.room &&
+              statusRes.room.host.userId !== viewerProf.userId &&
+              !statusRes.room.matchId
+            ) {
+              try {
+                const joined = await apiClient.joinRoom(inviteCode);
+                if (!active) return;
                 setScreen({
                   kind: 'arena',
-                  session: { kind: 'live-match', match: statusRes.match, viewer: viewerProf },
+                  session: { kind: 'live-match', match: joined.match, viewer: viewerProf },
                 });
                 return;
+              } catch {
+                if (!active) return;
+                // Fall through to ghost offer if join raced or host closed
               }
-              if (
-                statusRes.room &&
-                statusRes.room.host.userId !== viewerProf.userId &&
-                !statusRes.room.matchId
-              ) {
-                try {
-                  const joined = await apiClient.joinRoom(inviteCode);
-                  if (!active) return;
-                  setScreen({
-                    kind: 'arena',
-                    session: { kind: 'live-match', match: joined.match, viewer: viewerProf },
-                  });
-                  return;
-                } catch {
-                  // Fall through to ghost offer if join raced or host closed
-                }
-              }
-              if (
-                statusRes.room &&
-                statusRes.room.host.userId === viewerProf.userId &&
-                !statusRes.room.matchId
-              ) {
-                setSharedRoomCode(inviteCode);
-                setFriendOpen(true);
-                return;
-              }
+            }
+            if (
+              statusRes.room &&
+              statusRes.room.host.userId === viewerProf.userId &&
+              !statusRes.room.matchId
+            ) {
+              setSharedRoomCode(inviteCode);
+              setFriendOpen(true);
+              return;
+            }
+            setOfflineFriendOffer({
+              code: inviteCode,
+              friendUserId: statusRes.room?.host.userId,
+              friendName: statusRes.room?.host.username ?? 'Friend',
+              friendAvatarUrl: statusRes.room?.host.avatarUrl ?? null,
+              sequenceMode: statusRes.room?.sequenceMode ?? 'classic',
+            });
+          } catch {
+            if (active) {
+              autoLaunchRanRef.current = true;
               setOfflineFriendOffer({
                 code: inviteCode,
-                friendUserId: statusRes.room?.host.userId,
-                friendName: statusRes.room?.host.username ?? 'Friend',
-                friendAvatarUrl: statusRes.room?.host.avatarUrl ?? null,
-                sequenceMode: statusRes.room?.sequenceMode ?? 'classic',
+                friendName: 'Friend',
+                sequenceMode: 'classic',
               });
-            })
-            .catch(() => {
-              if (active) {
-                setOfflineFriendOffer({
-                  code: inviteCode,
-                  friendName: 'Friend',
-                  sequenceMode: 'classic',
-                });
-              }
-            });
+            }
+          }
           return;
         }
 

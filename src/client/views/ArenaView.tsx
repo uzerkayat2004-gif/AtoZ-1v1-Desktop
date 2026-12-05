@@ -1668,13 +1668,16 @@ function ArenaRoundRunner({
     [emoteCoolingDown, liveMatch, session.kind, showEmoteBubble, viewerUserId]
   );
 
-  // Heartbeat + polling for live-match (WebSocket real-time added in Step 5)
+  // Real-time WebSocket + HTTP heartbeat/poll fallback for live-match
   useEffect(() => {
     if (session.kind !== 'live-match') return;
     const matchId = session.match.matchId;
     let active = true;
 
     const syncLiveStatusToTyping = (m: MatchState) => {
+      if (m.status !== 'racing') {
+        setWaitingOpponentBanner(null);
+      }
       if (
         (m.status === 'countdown' || m.status === 'racing') &&
         typingRef.current.phase === 'ready'
@@ -1685,42 +1688,58 @@ function ArenaRoundRunner({
       }
     };
 
+    const applyRemoteMatch = (m: MatchState) => {
+      if (!active) return;
+      setLiveMatch(m);
+      const opp = m.players.find((p) => p.userId !== viewerUserId);
+      if (opp && !opp.isBot) {
+        const oppProgress = m.lastProgressIndex?.[opp.userId];
+        if (typeof oppProgress === 'number') {
+          setRealtimeRivalCursor(oppProgress);
+        }
+      }
+      syncLiveStatusToTyping(m);
+      if (m.status === 'finished') {
+        handleTerminalLiveMatch(m, 'finished');
+      } else if (m.status === 'cancelled') {
+        handleTerminalLiveMatch(m, 'cancelled');
+      }
+    };
+
+    const unsubWs = apiClient.subscribeMatch(matchId, {
+      onMatch: (m) => applyRemoteMatch(m),
+      onProgress: (uid, index) => {
+        if (!active || uid === viewerUserId) return;
+        setRealtimeRivalCursor((prev) => Math.max(prev, index));
+      },
+      onEmote: (uid, emote) => {
+        if (!active || uid === viewerUserId) return;
+        showEmoteBubble(uid, emote);
+      },
+    });
+
     const hbTimer = window.setInterval(() => {
       if (!active) return;
       void apiClient
         .sendHeartbeat(matchId)
-        .then((res) => {
-          if (!active) return;
-          setLiveMatch(res.match);
-          const opp = res.match.players.find((p) => p.userId !== viewerUserId);
-          if (opp && !opp.isBot) {
-            const oppProgress = res.match.lastProgressIndex?.[opp.userId];
-            if (typeof oppProgress === 'number') {
-              setRealtimeRivalCursor(oppProgress);
-            }
-          }
-          syncLiveStatusToTyping(res.match);
-          if (res.match.status === 'finished') {
-            handleTerminalLiveMatch(res.match, 'finished');
-          } else if (res.match.status === 'cancelled') {
-            handleTerminalLiveMatch(res.match, 'cancelled');
-          }
-        })
+        .then((res) => applyRemoteMatch(res.match))
         .catch(() => undefined);
     }, LIVE_MATCH_CONFIG.heartbeatIntervalMs);
 
     return () => {
       active = false;
+      unsubWs();
       window.clearInterval(hbTimer);
     };
   }, [
     handleTerminalLiveMatch,
     session,
     setLiveMatch,
+    showEmoteBubble,
     viewerUserId,
   ]);
 
-  // Fast state poll during ready-check, post-round waiting, and round-over
+  // Fast HTTP poll during ready-check, round-over, waiting banner, or un-socketed human races
   useEffect(() => {
     if (
       session.kind !== 'live-match' ||
@@ -1730,10 +1749,16 @@ function ArenaRoundRunner({
     ) {
       return;
     }
+    const opp = liveMatch.players.find((p) => p.userId !== viewerUserId);
+    const needsRaceHttpFallback =
+      Boolean(opp && !opp.isBot) &&
+      (liveMatch.status === 'countdown' || liveMatch.status === 'racing') &&
+      !apiClient.isMatchRealtimeConnected(liveMatch.matchId);
     const needsPoll =
       liveMatch.status === 'ready-check' ||
       liveMatch.status === 'round-over' ||
-      Boolean(waitingOpponentBanner);
+      Boolean(waitingOpponentBanner) ||
+      needsRaceHttpFallback;
     if (!needsPoll) return;
 
     let active = true;

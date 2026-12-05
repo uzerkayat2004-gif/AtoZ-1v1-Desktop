@@ -533,11 +533,46 @@ export function ResultView({
     return () => cancelAnimationFrame(raf);
   }, [eloAfterPct, result.kind]);
 
-  // Post-match polling for Rematch votes & countdown timer
+  // Post-match real-time WS + polling for Rematch votes, emotes & countdown timer
   useEffect(() => {
     if (result.kind !== 'match') return;
     const matchId = result.match.matchId;
+    const selfId = result.viewerUserId;
     let active = true;
+
+    const enterRematchIfNeeded = async (nextMatch: MatchState) => {
+      if (!active || rematchEnteredRef.current) return;
+      if (nextMatch.rematchMatchId) {
+        try {
+          const rm = await apiClient.getMatchState(nextMatch.rematchMatchId);
+          if (active && !rematchEnteredRef.current) {
+            rematchEnteredRef.current = true;
+            onRematchReady?.(rm.match);
+          }
+        } catch {
+          // Ignore transient fetch failure; next poll retries
+        }
+      }
+    };
+
+    const unsubWs = apiClient.subscribeMatch(matchId, {
+      onMatch: (m) => {
+        if (!active) return;
+        setLiveMatch(m);
+        if (m.rematchMatchId) {
+          void enterRematchIfNeeded(m);
+        }
+      },
+      onEmote: (uid, emote) => {
+        if (!active || uid === selfId) return;
+        showEmoteBubble(uid, emote);
+      },
+      onRematch: (rematchMatch) => {
+        if (!active || rematchEnteredRef.current) return;
+        rematchEnteredRef.current = true;
+        onRematchReady?.(rematchMatch);
+      },
+    });
 
     const pollTimer = window.setInterval(() => {
       if (!active || rematchEnteredRef.current) return;
@@ -546,6 +581,9 @@ export function ResultView({
         .then((res) => {
           if (!active) return;
           setLiveMatch(res.match);
+          if (res.match.rematchMatchId) {
+            void enterRematchIfNeeded(res.match);
+          }
         })
         .catch(() => undefined);
     }, 1500);
@@ -563,10 +601,11 @@ export function ResultView({
 
     return () => {
       active = false;
+      unsubWs();
       window.clearInterval(pollTimer);
       window.clearInterval(secTimer);
     };
-  }, [liveMatch?.rematchDeadlineAt, result]);
+  }, [liveMatch?.rematchDeadlineAt, onRematchReady, result, showEmoteBubble]);
 
   const soloAnalysis = useMemo(() => {
     if (result.kind !== 'solo' || !result.sequence?.length || !result.keyLog?.length) return null;

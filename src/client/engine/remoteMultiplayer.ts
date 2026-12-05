@@ -1,0 +1,544 @@
+import type {
+  FriendRoom,
+  FriendRoomCreateRequest,
+  KeyLogEntry,
+  MatchEmote,
+  MatchState,
+  QueueStatusResponse,
+  QueueType,
+} from '../../shared/types';
+import { normalizeChallengeJoinCode } from '../../shared/shareLinks';
+
+export type RemotePlayerClaim = {
+  userId: string;
+  username: string;
+  countryCode?: string | undefined;
+  rating: number;
+  recentTimes?: number[] | undefined;
+};
+
+export type RoomSubscriptionHandlers = {
+  onMatched: (match: MatchState, serverNow: number) => void;
+};
+
+export type MatchSubscriptionHandlers = {
+  onMatch?: ((match: MatchState, serverNow: number) => void) | undefined;
+  onProgress?: ((userId: string, index: number, serverNow: number) => void) | undefined;
+  onEmote?: ((userId: string, emote: MatchEmote, at: number) => void) | undefined;
+  onRematch?: ((rematchMatch: MatchState, parentMatch: MatchState, serverNow: number) => void) | undefined;
+};
+
+const RAW_ENV_URL =
+  typeof import.meta !== 'undefined' &&
+  typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MULTIPLAYER_URL ===
+    'string'
+    ? (import.meta as { env?: Record<string, string | undefined> }).env!.VITE_MULTIPLAYER_URL!
+    : '';
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '';
+}
+
+export function getMultiplayerServerUrl(): string {
+  return normalizeBaseUrl(RAW_ENV_URL);
+}
+
+export function isRemoteMultiplayerConfigured(): boolean {
+  return getMultiplayerServerUrl().length > 0;
+}
+
+export function isRemoteMatchId(matchId: string): boolean {
+  return /^(qm_|qb_|fr_|rm_)/.test(matchId);
+}
+
+function toWebSocketUrl(httpBaseUrl: string, path: string): string {
+  const wsBase = httpBaseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  return `${wsBase}${path}`;
+}
+
+export class RemoteNetworkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RemoteNetworkError';
+  }
+}
+
+export class RemoteHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+    this.name = 'RemoteHttpError';
+  }
+}
+
+let cachedSession: { baseUrl: string; userId: string; token: string; issuedAt: number } | null =
+  null;
+let sessionPromise: Promise<string> | null = null;
+
+async function mintSessionToken(baseUrl: string, claim: RemotePlayerClaim): Promise<string> {
+  if (
+    cachedSession &&
+    cachedSession.baseUrl === baseUrl &&
+    cachedSession.userId === claim.userId &&
+    Date.now() - cachedSession.issuedAt < 6 * 60 * 60 * 1000
+  ) {
+    return cachedSession.token;
+  }
+  if (sessionPromise) return sessionPromise;
+
+  sessionPromise = (async () => {
+    let res: Response;
+    try {
+      res = await globalThis.fetch(`${baseUrl}/api/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ player: claim }),
+      });
+    } catch {
+      throw new RemoteNetworkError('Could not connect to multiplayer server.');
+    }
+    const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+    if (!res.ok || !data.token) {
+      throw new RemoteHttpError(data.error ?? 'Failed to start multiplayer session.', res.status);
+    }
+    cachedSession = {
+      baseUrl,
+      userId: claim.userId,
+      token: data.token,
+      issuedAt: Date.now(),
+    };
+    return data.token;
+  })().finally(() => {
+    sessionPromise = null;
+  });
+
+  return sessionPromise;
+}
+
+async function workerFetch<T>(
+  path: string,
+  opts: {
+    method?: 'GET' | 'POST';
+    body?: unknown;
+    claim?: RemotePlayerClaim;
+    authRequired?: boolean;
+  } = {}
+): Promise<T> {
+  const baseUrl = getMultiplayerServerUrl();
+  if (!baseUrl) throw new RemoteNetworkError('Multiplayer server URL not configured.');
+
+  const authRequired = opts.authRequired ?? true;
+  let token = '';
+  if (authRequired && opts.claim) {
+    token = await mintSessionToken(baseUrl, opts.claim);
+  } else if (authRequired && cachedSession?.baseUrl === baseUrl) {
+    token = cachedSession.token;
+  }
+
+  const doCall = async (bearer: string): Promise<Response> => {
+    try {
+      return await globalThis.fetch(`${baseUrl}${path}`, {
+        method: opts.method ?? 'GET',
+        headers: {
+          ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        },
+        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      });
+    } catch {
+      throw new RemoteNetworkError('Multiplayer server unreachable.');
+    }
+  };
+
+  let res = await doCall(token);
+  if (res.status === 401 && opts.claim) {
+    cachedSession = null;
+    token = await mintSessionToken(baseUrl, opts.claim);
+    res = await doCall(token);
+  }
+
+  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new RemoteHttpError(
+      (payload as { error?: string }).error ?? `Multiplayer error (${res.status})`,
+      res.status
+    );
+  }
+  return payload;
+}
+
+const activeMatchSockets = new Map<
+  string,
+  { ws: WebSocket; authed: boolean }
+>();
+
+export function isMatchSocketConnected(matchId: string): boolean {
+  const rec = activeMatchSockets.get(matchId);
+  return Boolean(rec && rec.authed && rec.ws.readyState === WebSocket.OPEN);
+}
+
+export function trySendWsProgress(matchId: string, index: number): boolean {
+  const rec = activeMatchSockets.get(matchId);
+  if (!rec || !rec.authed || rec.ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    rec.ws.send(JSON.stringify({ type: 'progress', index }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function trySendWsEmote(matchId: string, emote: MatchEmote): boolean {
+  const rec = activeMatchSockets.get(matchId);
+  if (!rec || !rec.authed || rec.ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    rec.ws.send(JSON.stringify({ type: 'emote', emote }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeRemoteRoom(
+  code: string,
+  claim: RemotePlayerClaim,
+  handlers: RoomSubscriptionHandlers
+): () => void {
+  const baseUrl = getMultiplayerServerUrl();
+  if (!baseUrl) return () => undefined;
+
+  const clean = normalizeChallengeJoinCode(code);
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+
+  const connect = async () => {
+    if (closed) return;
+    let token = '';
+    try {
+      token = await mintSessionToken(baseUrl, claim);
+    } catch {
+      return;
+    }
+    if (closed) return;
+
+    try {
+      ws = new WebSocket(toWebSocketUrl(baseUrl, `/api/rooms/${encodeURIComponent(clean)}/ws`));
+    } catch {
+      return;
+    }
+
+    ws.onopen = () => {
+      attempt = 0;
+      ws?.send(JSON.stringify({ type: 'auth', token }));
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          type?: string;
+          match?: MatchState;
+          serverNow?: number;
+        };
+        if (msg.type === 'matched' && msg.match) {
+          handlers.onMatched(msg.match, msg.serverNow ?? Date.now());
+        }
+      } catch {
+        // Ignore malformed server event
+      }
+    };
+
+    ws.onclose = () => {
+      ws = null;
+      if (closed) return;
+      const delay = Math.min(4000, 400 * Math.pow(2, attempt++));
+      retryTimer = setTimeout(() => void connect(), delay);
+    };
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    try {
+      ws?.close();
+    } catch {
+      // Ignore close error
+    }
+  };
+}
+
+export function subscribeRemoteMatch(
+  matchId: string,
+  claim: RemotePlayerClaim,
+  handlers: MatchSubscriptionHandlers
+): () => void {
+  const baseUrl = getMultiplayerServerUrl();
+  if (!baseUrl || !isRemoteMatchId(matchId)) return () => undefined;
+
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+
+  const connect = async () => {
+    if (closed) return;
+    let token = '';
+    try {
+      token = await mintSessionToken(baseUrl, claim);
+    } catch {
+      return;
+    }
+    if (closed) return;
+
+    try {
+      ws = new WebSocket(
+        toWebSocketUrl(baseUrl, `/api/matches/${encodeURIComponent(matchId)}/ws`)
+      );
+    } catch {
+      return;
+    }
+
+    const entry = { ws, authed: false };
+    activeMatchSockets.set(matchId, entry);
+
+    ws.onopen = () => {
+      attempt = 0;
+      ws?.send(JSON.stringify({ type: 'auth', token }));
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          type?: string;
+          userId?: string;
+          index?: number;
+          emote?: MatchEmote;
+          at?: number;
+          match?: MatchState;
+          rematchMatch?: MatchState;
+          serverNow?: number;
+        };
+        if (msg.type === 'authed') {
+          entry.authed = true;
+          return;
+        }
+        if (msg.type === 'match' && msg.match) {
+          handlers.onMatch?.(msg.match, msg.serverNow ?? Date.now());
+          return;
+        }
+        if (msg.type === 'progress' && typeof msg.userId === 'string' && typeof msg.index === 'number') {
+          handlers.onProgress?.(msg.userId, msg.index, msg.serverNow ?? Date.now());
+          return;
+        }
+        if (msg.type === 'emote' && typeof msg.userId === 'string' && msg.emote) {
+          handlers.onEmote?.(msg.userId, msg.emote, msg.at ?? Date.now());
+          return;
+        }
+        if (msg.type === 'rematch' && msg.rematchMatch && msg.match) {
+          handlers.onRematch?.(msg.rematchMatch, msg.match, msg.serverNow ?? Date.now());
+        }
+      } catch {
+        // Ignore malformed server frame
+      }
+    };
+
+    ws.onclose = () => {
+      if (activeMatchSockets.get(matchId)?.ws === ws) {
+        activeMatchSockets.delete(matchId);
+      }
+      ws = null;
+      if (closed) return;
+      const delay = Math.min(4000, 400 * Math.pow(2, attempt++));
+      retryTimer = setTimeout(() => void connect(), delay);
+    };
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    if (activeMatchSockets.get(matchId)?.ws === ws) {
+      activeMatchSockets.delete(matchId);
+    }
+    try {
+      ws?.close();
+    } catch {
+      // Ignore close error
+    }
+  };
+}
+
+export const remoteMultiplayer = {
+  async joinQueue(queue: QueueType, claim: RemotePlayerClaim): Promise<QueueStatusResponse> {
+    return workerFetch<QueueStatusResponse>('/api/queue/join', {
+      method: 'POST',
+      body: { queue, player: claim },
+      claim,
+    });
+  },
+
+  async getQueueStatus(claim: RemotePlayerClaim): Promise<QueueStatusResponse> {
+    return workerFetch<QueueStatusResponse>('/api/queue/status', {
+      method: 'GET',
+      claim,
+    });
+  },
+
+  async acceptBotMatch(queue: QueueType, claim: RemotePlayerClaim): Promise<{ match: MatchState }> {
+    return workerFetch<{ match: MatchState }>('/api/queue/accept-bot', {
+      method: 'POST',
+      body: { queue, player: claim },
+      claim,
+    });
+  },
+
+  async leaveQueue(claim: RemotePlayerClaim): Promise<{ ok: boolean }> {
+    return workerFetch<{ ok: boolean }>('/api/queue/leave', {
+      method: 'POST',
+      body: {},
+      claim,
+    });
+  },
+
+  async createRoom(body: FriendRoomCreateRequest, claim: RemotePlayerClaim): Promise<FriendRoom> {
+    return workerFetch<FriendRoom>('/api/rooms', {
+      method: 'POST',
+      body: { ...body, player: claim },
+      claim,
+    });
+  },
+
+  async getRoomStatus(
+    code: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ room: FriendRoom | null; match: MatchState | null }> {
+    const clean = normalizeChallengeJoinCode(code);
+    return workerFetch<{ room: FriendRoom | null; match: MatchState | null }>(
+      `/api/rooms/${encodeURIComponent(clean)}`,
+      { method: 'GET', claim }
+    );
+  },
+
+  async joinRoom(code: string, claim: RemotePlayerClaim): Promise<{ match: MatchState }> {
+    const clean = normalizeChallengeJoinCode(code);
+    return workerFetch<{ match: MatchState }>(`/api/rooms/${encodeURIComponent(clean)}/join`, {
+      method: 'POST',
+      body: { player: claim },
+      claim,
+    });
+  },
+
+  async leaveRoom(code: string, claim: RemotePlayerClaim): Promise<{ ok: boolean }> {
+    const clean = normalizeChallengeJoinCode(code);
+    return workerFetch<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(clean)}/leave`, {
+      method: 'POST',
+      body: {},
+      claim,
+    });
+  },
+
+  async getMatchState(
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    return workerFetch<{ match: MatchState; serverNow: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}`,
+      { method: 'GET', claim }
+    );
+  },
+
+  async readyMatch(
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    return workerFetch<{ match: MatchState; serverNow: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}/ready`,
+      { method: 'POST', body: {}, claim }
+    );
+  },
+
+  async sendProgress(
+    matchId: string,
+    index: number,
+    claim: RemotePlayerClaim
+  ): Promise<{ ok: boolean }> {
+    if (trySendWsProgress(matchId, index)) {
+      return { ok: true };
+    }
+    return workerFetch<{ ok: boolean }>(`/api/matches/${encodeURIComponent(matchId)}/progress`, {
+      method: 'POST',
+      body: { index },
+      claim,
+    });
+  },
+
+  async sendHeartbeat(
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    return workerFetch<{ match: MatchState; serverNow: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}/heartbeat`,
+      { method: 'POST', body: {}, claim }
+    );
+  },
+
+  async finishMatchRound(
+    body: {
+      matchId: string;
+      round: number;
+      keyLog: KeyLogEntry[];
+      mistakes?: number;
+      falseStarted: boolean;
+      timedOut?: boolean;
+    },
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    return workerFetch<{ match: MatchState; serverNow: number }>(
+      `/api/matches/${encodeURIComponent(body.matchId)}/finish-round`,
+      { method: 'POST', body, claim }
+    );
+  },
+
+  async forfeitMatch(
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState }> {
+    return workerFetch<{ match: MatchState }>(
+      `/api/matches/${encodeURIComponent(matchId)}/forfeit`,
+      { method: 'POST', body: {}, claim }
+    );
+  },
+
+  async sendEmote(
+    matchId: string,
+    emote: MatchEmote,
+    claim: RemotePlayerClaim
+  ): Promise<{ ok: boolean }> {
+    if (trySendWsEmote(matchId, emote)) {
+      return { ok: true };
+    }
+    return workerFetch<{ ok: boolean }>(`/api/matches/${encodeURIComponent(matchId)}/emote`, {
+      method: 'POST',
+      body: { emote },
+      claim,
+    });
+  },
+
+  async requestRematch(
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; rematchMatch: MatchState; rematchStarted: boolean }> {
+    return workerFetch<{ match: MatchState; rematchMatch: MatchState; rematchStarted: boolean }>(
+      `/api/matches/${encodeURIComponent(matchId)}/rematch`,
+      { method: 'POST', body: {}, claim }
+    );
+  },
+};

@@ -205,6 +205,7 @@ type LocalPersistedState = {
   sharedByDay: Record<string, boolean>;
   totalWinsTodayByDay: Record<string, number>;
   totalWinsByMonth: Record<string, number>;
+  recordedMatchIds?: string[] | undefined;
 };
 
 type LocalCupDayState = {
@@ -315,12 +316,23 @@ function makeUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
+const GUEST_ID_KEY = 'atoz:desktop:v1:guestId';
+let memoryGuestId: string | null = null;
+
 function resolveCurrentPlayerId(): string {
   const ogPlayer = getCurrentOpenGamePlayer();
   if (ogPlayer && typeof ogPlayer.id === 'string' && ogPlayer.id.trim().length > 0) {
     return ogPlayer.id.trim();
   }
-  return 'local-desktop-player';
+  const existing = readStorageRaw(GUEST_ID_KEY)?.trim();
+  if (existing && existing.length >= 6 && existing !== 'local-desktop-player') {
+    return existing;
+  }
+  if (!memoryGuestId) {
+    memoryGuestId = makeUid('guest');
+  }
+  writeStorageRaw(GUEST_ID_KEY, memoryGuestId);
+  return memoryGuestId;
 }
 
 function createDefaultProfile(): PlayerProfile {
@@ -402,6 +414,7 @@ function loadPersistedState(): LocalPersistedState {
           sharedByDay: parsed.sharedByDay ?? {},
           totalWinsTodayByDay: parsed.totalWinsTodayByDay ?? {},
           totalWinsByMonth: parsed.totalWinsByMonth ?? {},
+          recordedMatchIds: parsed.recordedMatchIds ?? [],
         };
       }
     } catch {
@@ -3110,6 +3123,75 @@ export const localStore = {
     state.voiceFeatureExplainers[featureId] = true;
     savePersistedState(state);
     return { ok: true, persisted: true };
+  },
+
+  getLocalPlayerClaim(): {
+    userId: string;
+    username: string;
+    countryCode?: string | undefined;
+    rating: number;
+    recentTimes?: number[] | undefined;
+  } {
+    const { profile } = loadPersistedState();
+    return {
+      userId: profile.userId,
+      username: profile.username,
+      ...(profile.countryCode ? { countryCode: profile.countryCode } : {}),
+      rating: profile.rating,
+      ...(profile.recentTimes.length > 0 ? { recentTimes: profile.recentTimes } : {}),
+    };
+  },
+
+  recordRemoteMatchOutcome(match: MatchState): void {
+    if (match.status !== 'finished') return;
+    const state = loadPersistedState();
+    const selfId = state.profile.userId;
+    if (!match.playerIds.includes(selfId)) return;
+    const recorded = state.recordedMatchIds ?? [];
+    if (recorded.includes(match.matchId)) return;
+
+    const opp = match.players.find((p) => p.userId !== selfId) ?? match.players[1]!;
+    const selfWon = match.winnerUserId === selfId;
+    const oppWins = match.scores[opp.userId] ?? 0;
+
+    if (match.mode === 'duel-daily' && selfWon) {
+      state.duelDailyWinsByDay[match.dayKey] = true;
+      state.totalWinsTodayByDay[match.dayKey] =
+        (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
+    }
+
+    if (match.mode === 'ranked' && !match.unrankedBotFallback) {
+      const serverElo = match.eloChanges?.[selfId];
+      if (serverElo) {
+        state.profile.rating = Math.max(100, serverElo.after);
+      } else {
+        const eloCalc = calculateRankedEloOutcome({
+          playerElo: state.profile.rating,
+          opponentElo: opp.rating,
+          won: selfWon,
+          matchesPlayed: state.profile.rankedWins + state.profile.rankedLosses,
+          isSweepWin: selfWon && oppWins === 0,
+          currentWinStreak: state.profile.rankedWinStreak,
+          isBot: opp.isBot,
+        });
+        state.profile.rating = Math.max(100, eloCalc.afterElo);
+      }
+      if (selfWon) {
+        state.profile.rankedWins += 1;
+        state.profile.rankedWinStreak += 1;
+        state.profile.bestWinStreak = Math.max(
+          state.profile.bestWinStreak ?? 0,
+          state.profile.rankedWinStreak
+        );
+      } else {
+        state.profile.rankedLosses += 1;
+        state.profile.rankedWinStreak = 0;
+      }
+      state.profile.lastRankedAt = Date.now();
+    }
+
+    state.recordedMatchIds = [match.matchId, ...recorded].slice(0, 60);
+    savePersistedState(state);
   },
 };
 

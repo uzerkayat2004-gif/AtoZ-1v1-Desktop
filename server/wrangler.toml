@@ -1,0 +1,21 @@
+name = "atoz-1v1-multiplayer"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[vars]
+# Exact comma-separated browser origins allowed to call HTTP APIs and open WebSockets.
+# After running `opengame deploy` and getting your exact `https://<label>.opengame.gg` origin,
+# add it here (never use wildcard `*.opengame.gg`), then run `npm run deploy`.
+ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+
+[durable_objects]
+bindings = [
+  { name = "MATCHMAKER", class_name = "MatchmakerDO" },
+  { name = "ROOM", class_name = "RoomDO" },
+  { name = "MATCH", class_name = "MatchDO" },
+]
+
+# SQLite-backed Durable Objects work on Cloudflare Workers Free tier.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchmakerDO", "RoomDO", "MatchDO"]
