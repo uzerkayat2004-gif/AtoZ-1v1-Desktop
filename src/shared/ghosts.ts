@@ -169,7 +169,7 @@ export function mergeLeaderboardWithStoredGhosts(
     merged.push({
       userId: row.userId,
       username: row.username,
-      snoovatarUrl: row.snoovatarUrl ?? stored?.snoovatarUrl ?? null,
+      avatarUrl: row.avatarUrl ?? stored?.avatarUrl ?? null,
       totalMs,
       offsetsMs,
     });
@@ -181,7 +181,7 @@ export function mergeLeaderboardWithStoredGhosts(
     merged.push({
       userId: g.userId,
       username: g.username,
-      snoovatarUrl: g.snoovatarUrl,
+      avatarUrl: g.avatarUrl,
       totalMs: Math.round(g.totalMs),
       offsetsMs: scaleGhostOffsets(g.offsetsMs, g.totalMs, letterCount),
     });
@@ -231,7 +231,7 @@ export function buildFeedPreviewGhosts(
     out.push({
       userId: preset.id,
       username: preset.name,
-      snoovatarUrl: null,
+      avatarUrl: null,
       totalMs: botMs,
       offsetsMs: buildBotGhostOffsets(botMs, letterCount),
       isBot: true,

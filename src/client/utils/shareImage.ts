@@ -1,6 +1,5 @@
-import { navigateTo } from '@devvit/web/client';
 import { resolveFriendlyTimeZoneName } from '../../shared/calendar';
-import { isForbiddenShareUrl, sanitizeRedditPermalink } from '../../shared/shareLinks';
+import { isForbiddenShareUrl, sanitizePublicUrl } from '../../shared/shareLinks';
 import { renderShareCardBlob, type ShareCardParams } from '../engine/shareCard';
 
 export type ShareImageActionId = 'share' | 'download' | 'copy-image' | 'copy-text';
@@ -23,7 +22,6 @@ export type ShareImageCardSpec = {
   footerNote?: string | undefined;
   shareText: string;
   postUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   timestampMs?: number | undefined;
   richCardParams?: ShareCardParams | undefined;
 };
@@ -45,7 +43,6 @@ export type ShareActionOutcome = {
 };
 
 const imageCache = new Map<string, CachedShareImage>();
-const hostedUrlCache = new Map<string, string>();
 
 export type CapabilityProbeEnv = {
   innerWidth?: number | undefined;
@@ -75,7 +72,7 @@ export function detectShareImageCapabilities(
   const isMobile =
     width < 640 ||
     coarse ||
-    /Android|iPhone|iPad|iPod|Mobile|Reddit/i.test(ua);
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
 
   const navShare =
     override !== undefined
@@ -376,7 +373,7 @@ export async function getOrGenerateShareCardImage(
     ctx.fillText(st.value.slice(0, 22), tx + 32, ty + 126);
   });
 
-  // Footer note & Post link / subreddit branding
+  // Footer note & challenge branding
   const footerY = H - 188;
   ctx.strokeStyle = 'rgba(255,255,255,0.12)';
   ctx.lineWidth = 2;
@@ -392,8 +389,7 @@ export async function getOrGenerateShareCardImage(
   }
 
   const linkLabel =
-    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') ||
-    (spec.subredditName ? `reddit.com/r/${spec.subredditName}` : 'Play AtoZ 1v1 on Reddit');
+    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') || 'AtoZ 1v1 on OpenGame';
   ctx.fillStyle = '#94A3B8';
   ctx.font = '600 24px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillText(linkLabel.slice(0, 62), 100, footerY + 60);
@@ -413,66 +409,24 @@ export async function getOrGenerateShareCardImage(
 }
 
 async function tryHostedUploadFallback(
-  spec: ShareImageCardSpec,
+  _spec: ShareImageCardSpec,
   img: CachedShareImage
 ): Promise<ShareActionOutcome> {
-  const cachedHosted = hostedUrlCache.get(spec.resultKey);
-  if (cachedHosted) {
-    try {
-      navigateTo(cachedHosted);
-      return {
-        ok: true,
-        toast: 'Opened hosted image — long-press to save or share',
-        hostedUrl: cachedHosted,
-      };
-    } catch {
-      // Fall through to full-screen preview
-    }
-  }
-
-  try {
-    const res = await fetch('/api/share-image/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        resultKey: spec.resultKey,
-        dataUrl: img.dataUrl,
-      }),
-    });
-    const json = (await res.json()) as { ok?: boolean; mediaUrl?: string; reason?: string };
-    if (res.ok && json.ok && json.mediaUrl) {
-      hostedUrlCache.set(spec.resultKey, json.mediaUrl);
-      navigateTo(json.mediaUrl);
-      return {
-        ok: true,
-        toast: 'Opened hosted image — long-press to save or share',
-        hostedUrl: json.mediaUrl,
-      };
-    }
-  } catch {
-    // Fall through to full-screen preview modal
-  }
-
   return {
     ok: true,
-    toast: 'Long-press the image to save it',
+    toast: 'Right-click or save the card preview below',
     openPreviewFallback: true,
     previewDataUrl: img.dataUrl,
   };
 }
 
 export function formatShareImageText(spec: ShareImageCardSpec): string {
-  const safePostUrl = sanitizeRedditPermalink(spec.postUrl, spec.subredditName);
-  const rawBase = isForbiddenShareUrl(spec.shareText)
-    ? spec.shareText.replace(/https?:\/\/\S*(?:devvit\.net|webview|\/r\/_\/s\/)\S*/gi, '').trim()
-    : spec.shareText.trim();
-  const withAppHint = /Best in the Reddit app/i.test(rawBase)
-    ? rawBase
-    : `${rawBase}\nBest in the Reddit app`;
-  if (safePostUrl && !withAppHint.includes(safePostUrl)) {
-    return `${withAppHint}\n${safePostUrl}`;
+  const safePostUrl = sanitizePublicUrl(spec.postUrl);
+  const rawBase = isForbiddenShareUrl(spec.shareText) ? 'AtoZ 1v1' : spec.shareText.trim();
+  if (safePostUrl && !rawBase.includes(safePostUrl)) {
+    return `${rawBase}\n${safePostUrl}`;
   }
-  return withAppHint;
+  return rawBase;
 }
 
 export async function runShareImageAction(
@@ -514,7 +468,7 @@ export async function runShareImageAction(
 
   if (action === 'share') {
     const file = new File([img.blob], img.filename, { type: 'image/png' });
-    const safeUrl = sanitizeRedditPermalink(spec.postUrl, spec.subredditName);
+    const safeUrl = sanitizePublicUrl(spec.postUrl);
     try {
       if (
         typeof navigator !== 'undefined' &&
@@ -566,15 +520,6 @@ export async function runShareImageAction(
 
   // action === 'download'
   if (!caps.canDownload) {
-    return tryHostedUploadFallback(spec, img);
-  }
-
-  // Inside Reddit in-app mobile WebViews, <a download> is frequently silently ignored.
-  const isRedditMobileWebView =
-    caps.isMobile &&
-    typeof navigator !== 'undefined' &&
-    /Reddit/i.test(navigator.userAgent);
-  if (isRedditMobileWebView) {
     return tryHostedUploadFallback(spec, img);
   }
 

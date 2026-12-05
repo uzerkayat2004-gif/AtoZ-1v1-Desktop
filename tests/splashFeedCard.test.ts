@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   SPLASH_1V1_EMPTY_TEXT,
@@ -19,7 +17,7 @@ function makeRow(
     rank,
     userId,
     username,
-    snoovatarUrl: null,
+    avatarUrl: null,
     countryCode: 'US',
     score,
     displayValue,
@@ -109,14 +107,14 @@ describe('Splash inline feed card — 1v1-only Top 3 & empty state (v0.0.29)', (
     expect(isBotOrFakeLeaderboardRow({ userId: 't2_fake', username: 'Pulse' })).toBe(true);
     expect(isBotOrFakeLeaderboardRow({ userId: 't2_fake2', username: 'Rook' })).toBe(true);
     expect(isBotOrFakeLeaderboardRow({ userId: 'cup_bot_1', username: 'Bot Nova' })).toBe(true);
-    expect(isBotOrFakeLeaderboardRow({ userId: 't2_real', username: 'real_redditor' })).toBe(false);
+    expect(isBotOrFakeLeaderboardRow({ userId: 'p_real', username: 'real_player' })).toBe(false);
 
     const boards: Partial<Record<BoardTabId, LeaderboardResponse>> = {
       'today-1v1': makeBoard('today-1v1', [
         makeRow(1, 'bot_smart_1', 'SmartBot', 3800, '3.800s'),
-        makeRow(2, 't2_u1', 'real_player_one', 4250, '4.250s'),
+        makeRow(2, 'p_u1', 'real_player_one', 4250, '4.250s'),
         makeRow(3, 'preview_2', 'Vanguard', 4300, '4.300s'),
-        makeRow(4, 't2_u2', 'real_player_two', 4600, '4.600s'),
+        makeRow(4, 'p_u2', 'real_player_two', 4600, '4.600s'),
       ]),
     };
 
@@ -126,31 +124,5 @@ describe('Splash inline feed card — 1v1-only Top 3 & empty state (v0.0.29)', (
       [1, 'real_player_one', '4.250s'],
       [2, 'real_player_two', '4.600s'],
     ]);
-  });
-
-  it('removes legacy clutter from splash.tsx and renders v0.0.31 Today Challenge First layout', () => {
-    const src = readFileSync(resolve(__dirname, '..', 'src', 'client', 'splash.tsx'), 'utf8');
-
-    // Removed legacy elements and old buttons must not appear in splash.tsx
-    expect(src).not.toContain('LiveGhostPreviewStrip');
-    expect(src).not.toContain('Be the first today');
-    expect(src).not.toContain('Crown open');
-    expect(src).not.toContain('Open, claim it');
-    expect(src).not.toContain('Be one of the first today');
-    expect(src).not.toContain('Claim today');
-    expect(src).not.toContain('Reset: {resetZoneLabel}');
-    expect(src).not.toContain('framer-motion');
-    expect(src).not.toContain('1v1 Me');
-    expect(src).not.toContain('Race Solo');
-
-    // New v0.0.31 sections and CTAs must be present
-    expect(src).toContain("TODAY&apos;S CHALLENGE");
-    expect(src).toContain("TODAY&apos;S TOP 3");
-    expect(src).toContain('SPLASH_TODAY_EMPTY_TEXT');
-    expect(src).toContain('SPLASH_STATS_EMPTY_TEXT');
-    expect(src).toContain("Play Today&apos;s Challenge");
-    expect(src).toContain('1v1 a Friend');
-    expect(src).toContain('splash-letter-tile');
-    expect(src).toContain('splash-bg-letter');
   });
 });

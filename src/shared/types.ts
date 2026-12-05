@@ -192,7 +192,7 @@ export type RecentMatchEntry = {
 export type PlayerProfile = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode: string;
   countryUpdatedAt: number;
   countryChosen: boolean;
@@ -266,7 +266,7 @@ export type MatchEmote = '😂' | '🔥' | '😤' | '👋';
 export type GhostRun = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   totalMs: number;
   offsetsMs: number[];
   isBot?: boolean | undefined;
@@ -291,7 +291,7 @@ export type LeaderboardRow = {
   rank: number;
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode?: string | undefined;
   score: number;
   displayValue: string;
@@ -361,7 +361,7 @@ export type CupBracketSize = 4 | 8 | 16;
 export type CupParticipant = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode?: string | undefined;
   rating: number;
   seed: number;
@@ -466,7 +466,7 @@ export type CupSummary = {
         placeLabel: string;
         userId: string;
         username: string;
-        snoovatarUrl: string | null;
+        avatarUrl: string | null;
         isBot: boolean;
         displayValue: string;
       }>
@@ -839,7 +839,7 @@ export type FriendTauntConfig = {
 export type UserRulePbGhost = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   ruleId: string;
   timeMs: number;
   offsetsMs: number[];
@@ -863,7 +863,7 @@ export type CustomChallengeRuleSpec = {
 export type CustomChallengeEntry = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode: string;
   bestTimeMs: number | null;
   completed: boolean;
@@ -876,7 +876,7 @@ export type CustomChallengeEntry = {
 export type CustomChallengeParticipant = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode: string;
   status: 'approved' | 'pending' | 'declined';
   requestedAt: number;
@@ -890,7 +890,7 @@ export type CustomChallenge = {
   dayKey: string;
   hostUserId: string;
   hostUsername: string;
-  hostSnoovatarUrl: string | null;
+  hostAvatarUrl: string | null;
   hostCountryCode: string;
   mode: CustomChallengeMode;
   ruleId: CustomChallengeRuleId;
@@ -1019,19 +1019,18 @@ export type VoiceSessionState = {
   seenFeatureExplainers?: Record<string, boolean> | undefined;
 };
 
-export type DevvitClientPlatform = 'android-app' | 'ios-app' | 'shreddit-web' | 'unknown';
+export type ClientPlatform = 'desktop' | 'unknown';
 
 export type InitPayload = {
   loggedIn: boolean;
   serverNow: number;
-  clientPlatform?: DevvitClientPlatform | undefined;
+  clientPlatform?: ClientPlatform | undefined;
   postId: string | null;
   postDayKey: string;
   todayKey: string;
   isPastDayPost: boolean;
   todayPostId: string | null;
   todayPostUrl: string | null;
-  subredditName: string | null;
   postNumber: number;
   racedTodayCount: number;
   liveDuelsCount: number;
@@ -1130,7 +1129,7 @@ export type SoloFinishResponse = {
 export type QueueParticipant = {
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   countryCode?: string | undefined;
   rating: number;
   isBot: boolean;

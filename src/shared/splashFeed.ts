@@ -34,7 +34,7 @@ export type Splash1v1TopEntry = {
   rank: 1 | 2 | 3;
   userId: string;
   username: string;
-  snoovatarUrl: string | null;
+  avatarUrl: string | null;
   displayValue: string;
   isCurrentUser: boolean;
 };
@@ -120,7 +120,7 @@ export function selectToday1v1Top3(
         rank: (real.length + 1) as 1 | 2 | 3,
         userId: row.userId,
         username: row.username.trim(),
-        snoovatarUrl: row.snoovatarUrl ?? null,
+        avatarUrl: row.avatarUrl ?? null,
         displayValue,
         isCurrentUser: Boolean(row.isCurrentUser),
       });
@@ -151,7 +151,7 @@ function filterRealChallengeRows(rows: LeaderboardRow[] | undefined): Splash1v1T
       rank: (real.length + 1) as 1 | 2 | 3,
       userId: row.userId,
       username: row.username.trim(),
-      snoovatarUrl: row.snoovatarUrl ?? null,
+      avatarUrl: row.avatarUrl ?? null,
       displayValue,
       isCurrentUser: Boolean(row.isCurrentUser),
     });
@@ -324,7 +324,7 @@ export function buildSplashChallengePresentation(
   if (!daily) {
     return {
       title: 'Classic A–Z',
-      ruleLine: 'Type A to Z faster than everyone on Reddit.',
+      ruleLine: 'Type A to Z faster than the clock and rival ghosts.',
       patternTiles: pickSplashPatternTiles(null),
       letterCountChip: '26 letters',
       effectChip: 'Pure speed',

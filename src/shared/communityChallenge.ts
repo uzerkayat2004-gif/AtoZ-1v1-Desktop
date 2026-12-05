@@ -80,7 +80,7 @@ export function formatWordleResultComment(params: {
   const streakPart = params.streak > 0 ? ` · 🔥 ${params.streak}` : '';
   const header =
     params.prefixUsername && params.username
-      ? `u/${params.username} · AtoZ Day ${params.postNumber} · ${params.challengeName}`
+      ? `${params.username} · AtoZ Day ${params.postNumber} · ${params.challengeName}`
       : `AtoZ Day ${params.postNumber} · ${params.challengeName}`;
   const core = `${header}\n⏱ ${timeText}${rankPart}${streakPart}\n${params.gridString}`;
   const note = params.userNote?.trim();
@@ -116,7 +116,7 @@ export function formatPinnedDailyResultsComment(params: {
     }
     const lines = rows
       .slice(0, 10)
-      .map((r) => `${r.rank}. u/${r.username} — ${r.displayValue}`);
+      .map((r) => `${r.rank}. ${r.username} — ${r.displayValue}`);
     return `**${title}**\n${lines.join('\n')}`;
   };
 
@@ -176,7 +176,7 @@ const HTML_TAG_RE = /<\/?[a-z][^>]*>/i;
 
 /**
  * Strips invisible control, zero-width, and BiDi override characters so obfuscation
- * cannot bypass link/profanity checks or corrupt Reddit post/comment rendering.
+ * cannot bypass link/profanity checks or corrupt card rendering.
  */
 export function sanitizeUserVisibleText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -202,7 +202,7 @@ export function containsUnsafeLinkOrMarkup(text: string): boolean {
   );
 }
 
-export function isRedditSafeChallengeText(text: string): boolean {
+export function isSafeChallengeText(text: string): boolean {
   const normalized = sanitizeUserVisibleText(text).toLowerCase();
   if (!normalized) return false;
   if (containsUnsafeLinkOrMarkup(normalized)) return false;
@@ -274,7 +274,7 @@ export function parseAndValidateChallengeComment(params: {
   }
 
   const afterPrefix = trimmed.replace(/^!challenge\b[:\s-]*/i, '').trim();
-  if (!afterPrefix || !isRedditSafeChallengeText(afterPrefix)) {
+  if (!afterPrefix || !isSafeChallengeText(afterPrefix)) {
     return { valid: false, reason: 'unsafe-language' };
   }
 
@@ -320,7 +320,7 @@ export function parseAndValidateChallengeComment(params: {
     if (rawName.length < 2 || rawName.length > 36 || /[^a-zA-Z0-9 '\-!?→]/.test(rawName)) {
       return { valid: false, reason: 'invalid-name' };
     }
-    if (!isRedditSafeChallengeText(rawName)) {
+    if (!isSafeChallengeText(rawName)) {
       return { valid: false, reason: 'unsafe-language' };
     }
     customName = rawName;
@@ -351,8 +351,8 @@ export function applyCommunityChallengeToMetadata(
   const letterCount = 26 * meta.runs;
 
   if (spec.kind === 'solo') {
-    const trollLine = `Community pick by u/${spec.authorUsername}: ${spec.name} (${letterCount} letters, ${spec.limitSec}s).`;
-    const postTitle = `AtoZ Day ${base.postNumber}: ${spec.name} (by u/${spec.authorUsername}) • ${spec.name} + ${base.duel.name}`;
+    const trollLine = `Community pick by ${spec.authorUsername}: ${spec.name} (${letterCount} letters, ${spec.limitSec}s).`;
+    const postTitle = `AtoZ Day ${base.postNumber}: ${spec.name} (by ${spec.authorUsername}) • ${spec.name} + ${base.duel.name}`;
     return {
       ...base,
       postTitle: postTitle.length <= 300 ? postTitle : `${postTitle.slice(0, 297)}...`,
@@ -362,7 +362,7 @@ export function applyCommunityChallengeToMetadata(
         ...base.solo,
         kind: meta.soloKind,
         name: spec.name,
-        description: `Community-voted challenge by u/${spec.authorUsername}`,
+        description: `Community-voted challenge by ${spec.authorUsername}`,
         sequenceMode: meta.sequenceMode,
         runs: meta.runs,
         letterCount,
@@ -371,8 +371,8 @@ export function applyCommunityChallengeToMetadata(
     };
   }
 
-  const duelHook = `Community 1v1 pick by u/${spec.authorUsername}: ${spec.name}!`;
-  const postTitle = `AtoZ Day ${base.postNumber}: ${base.trollLine} • ${base.solo.name} + ${spec.name} (by u/${spec.authorUsername})`;
+  const duelHook = `Community 1v1 pick by ${spec.authorUsername}: ${spec.name}!`;
+  const postTitle = `AtoZ Day ${base.postNumber}: ${base.trollLine} • ${base.solo.name} + ${spec.name} (by ${spec.authorUsername})`;
   return {
     ...base,
     postTitle: postTitle.length <= 300 ? postTitle : `${postTitle.slice(0, 297)}...`,
@@ -382,7 +382,7 @@ export function applyCommunityChallengeToMetadata(
       ...base.duel,
       kind: spec.rule === 'reverse' ? 'reverse' : spec.rule === 'shuffled' ? 'random-letters' : 'double-atoz',
       name: spec.name,
-      description: `Community-voted 1v1 challenge by u/${spec.authorUsername}`,
+      description: `Community-voted 1v1 challenge by ${spec.authorUsername}`,
       sequenceMode: meta.sequenceMode,
       runs: meta.runs,
       letterCount,

@@ -93,6 +93,7 @@ export function getCurrentOpenGamePlayer(): Player {
 export function sanitizeDisplayName(raw: string | null | undefined, fallback = 'Player'): string {
   const cleaned = (raw ?? '')
     .trim()
+    .replace(/^u\x2f+/i, '')
     .replace(/[^A-Za-z0-9_-]/g, '')
     .slice(0, 20);
   return cleaned.length > 0 ? cleaned : fallback;

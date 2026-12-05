@@ -72,10 +72,10 @@ export function sanitizeCustomTauntMessage(
     return { ok: false, error: 'Links and URLs are not allowed in trash talk notes.' };
   }
   if (BLOCKED_MENTION_RE.test(cleaned)) {
-    return { ok: false, error: '@mentions and u/ tags are not allowed in trash talk notes.' };
+    return { ok: false, error: '@mentions and user tags are not allowed in trash talk notes.' };
   }
   if (BLOCKED_PROFANITY_RE.test(cleaned)) {
-    return { ok: false, error: 'Keep it playful and Reddit-safe — no profanity or abuse.' };
+    return { ok: false, error: 'Keep it playful and friendly — no profanity or abuse.' };
   }
   return { ok: true, value: cleaned };
 }

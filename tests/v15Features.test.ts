@@ -180,11 +180,11 @@ describe('AtoZ v0.0.15 — 8-character voice pack, no-repeat, music toggle & tim
       }
     }
 
-    vi.stubGlobal('document', { baseURI: 'https://atoz.devvit.net/game.html' });
+    vi.stubGlobal('document', { baseURI: 'https://atoz.local/game.html' });
     vi.stubGlobal('window', {
       AudioContext: SimpleCtx,
       setTimeout: globalThis.setTimeout,
-      location: { href: 'https://atoz.devvit.net/game.html' },
+      location: { href: 'https://atoz.local/game.html' },
     });
     vi.stubGlobal(
       'fetch',

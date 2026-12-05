@@ -15,7 +15,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import {
   formatLocalTimeWithZone,
   getNextUtcResetMs,
@@ -51,7 +51,6 @@ type CupViewProps = {
   loggedIn: boolean;
   postNumber: number;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   theme: ThemeMode;
   onRefresh: () => void;
   onJoinCup: () => void;
@@ -78,7 +77,7 @@ function PlayerNameChip({
     <div className="flex min-w-0 items-center gap-1.5">
       <AvatarCircle
         username={player.username}
-        snoovatarUrl={player.snoovatarUrl}
+        avatarUrl={player.avatarUrl}
         size="xs"
       />
       <span
@@ -86,7 +85,7 @@ function PlayerNameChip({
           isWinner ? 'font-extrabold text-ink' : 'font-semibold text-ink-2'
         }`}
       >
-        {player.isBot ? player.username : `u/${player.username}`}
+        {player.username}
       </span>
       {player.isBot && (
         <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-slate-500/15 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-ink-2">
@@ -256,7 +255,6 @@ export function CupView({
   loggedIn,
   postNumber,
   todayPostUrl,
-  subredditName,
   theme,
   onRefresh,
   onJoinCup,
@@ -340,14 +338,13 @@ export function CupView({
     const params: ShareCardParams = {
       variant: 'cup',
       username: profile.username,
-      snoovatarUrl: profile.snoovatarUrl,
+      avatarUrl: profile.avatarUrl,
       countryCode: profile.countryCode,
       challengeName: 'Daily Cup Champion',
       timeMs: profile.sprintPbMs,
       streak: profile.streak,
       cupWinsCount: (profile.cupWins ?? 0) || 1,
       postNumber,
-      subredditName,
       theme,
     };
     try {
@@ -568,7 +565,7 @@ export function CupView({
               {cup.champion && !botsWonCup ? (
                 <AvatarCircle
                   username={cup.champion.username}
-                  snoovatarUrl={cup.champion.snoovatarUrl}
+                  avatarUrl={cup.champion.avatarUrl}
                   size="md"
                 />
               ) : (
@@ -583,7 +580,7 @@ export function CupView({
                 <div className="text-base font-extrabold text-ink sm:text-lg">
                   {botsWonCup
                     ? `${cup.champion?.username ?? 'Cup Bot'} took the bracket`
-                    : `🏆 u/${cup.champion?.username ?? 'Champion'}`}
+                    : `🏆 ${cup.champion?.username ?? 'Champion'}`}
                 </div>
                 {finalBestMs !== null && (
                   <div className="font-mono text-xs font-bold text-ink-2">
@@ -595,7 +592,7 @@ export function CupView({
                     className="font-mono text-xs font-extrabold text-accent"
                     data-testid="cup-best-human"
                   >
-                    Best human: u/{bestHuman.username}, reached {bestHuman.stage}
+                    Best human: {bestHuman.username}, reached {bestHuman.stage}
                   </div>
                 )}
               </div>
@@ -890,22 +887,20 @@ export function CupView({
             resultKey: `cup-champ:${cup.dayKey}:${profile.userId}`,
             badge: '🏆 Daily Cup Champion',
             headline: profile.sprintPbMs ? formatMs(profile.sprintPbMs) : 'CHAMPION',
-            subheadline: `u/${profile.username} won the Daily Cup`,
+            subheadline: `${profile.username} won the Daily Cup`,
             stats: [{ label: 'Cup Wins', value: String((profile.cupWins ?? 0) || 1) }],
             shareText: `🏆 Won today's AtoZ Daily Cup (${cup.dayKey})!`,
             postUrl: todayPostUrl,
-            subredditName,
             richCardParams: {
               variant: 'cup',
               username: profile.username,
-              snoovatarUrl: profile.snoovatarUrl,
+              avatarUrl: profile.avatarUrl,
               countryCode: profile.countryCode,
               challengeName: 'Daily Cup Champion',
               timeMs: profile.sprintPbMs,
               streak: profile.streak,
               cupWinsCount: (profile.cupWins ?? 0) || 1,
               postNumber,
-              subredditName,
               theme,
             },
           }}

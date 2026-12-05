@@ -21,7 +21,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { canRunAsUser, showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import { formatLocalTimeWithZone } from '../../shared/calendar';
 import { formatChallengeGapSeconds } from '../../shared/customChallenge';
 import {
@@ -48,7 +48,6 @@ type CustomChallengeViewPanelProps = {
   loggedIn: boolean;
   initialFocusResults?: boolean | undefined;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   musicEnabled: boolean;
   onToggleMusic: () => void;
   soundMuted: boolean;
@@ -67,7 +66,6 @@ export function CustomChallengeViewPanel({
   loggedIn,
   initialFocusResults = false,
   todayPostUrl,
-  subredditName,
   musicEnabled,
   onToggleMusic,
   soundMuted,
@@ -99,10 +97,8 @@ export function CustomChallengeViewPanel({
     hostTimeMs: challenge.hostTimeMs,
     timeLeftLabel: view.timeLeftLabel,
     postUrl: challenge.postUrl,
-    postId: challenge.postId,
     joinCode,
     mainPostUrl: todayPostUrl,
-    subredditName,
   });
 
   useEffect(() => {
@@ -118,7 +114,7 @@ export function CustomChallengeViewPanel({
     standingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const ensurePublishedSharePayload = async (nativeEvent?: globalThis.MouseEvent) => {
+  const ensurePublishedSharePayload = async (_nativeEvent?: globalThis.MouseEvent) => {
     if (challenge.postId && challenge.postUrl) {
       return sharePayload;
     }
@@ -127,19 +123,9 @@ export function CustomChallengeViewPanel({
     }
     setPublishing(true);
     try {
-      let allowRunAsUser = true;
-      if (nativeEvent) {
-        try {
-          allowRunAsUser = await canRunAsUser(nativeEvent);
-        } catch {
-          allowRunAsUser = false;
-        }
-      } else {
-        allowRunAsUser = false;
-      }
       const res = await apiClient.publishCustomChallengePost({
         challengeId: challenge.id,
-        allowRunAsUser,
+        allowRunAsUser: false,
       });
       if (res.view) {
         onUpdateView(res.view);
@@ -151,10 +137,8 @@ export function CustomChallengeViewPanel({
         hostTimeMs: res.view?.challenge.hostTimeMs ?? challenge.hostTimeMs,
         timeLeftLabel: res.view?.timeLeftLabel ?? view.timeLeftLabel,
         postUrl: res.postUrl ?? res.view?.challenge.postUrl ?? challenge.postUrl,
-        postId: res.postId ?? res.view?.challenge.postId ?? challenge.postId,
         joinCode: res.view?.challenge.joinCode ?? joinCode,
         mainPostUrl: todayPostUrl,
-        subredditName,
       });
     } catch {
       return sharePayload;
@@ -169,7 +153,7 @@ export function CustomChallengeViewPanel({
     setCopied(true);
     showToast(
       resolvedPayload.isPostPermalink
-        ? 'Reddit challenge link copied!'
+        ? 'Challenge invite link copied!'
         : `Join code ${joinCode} copied!`
     );
     setTimeout(() => setCopied(false), 1800);
@@ -304,23 +288,17 @@ export function CustomChallengeViewPanel({
     }
   };
 
-  const handlePublishPost = async (e: MouseEvent<HTMLButtonElement>) => {
+  const handlePublishPost = async (_e: MouseEvent<HTMLButtonElement>) => {
     setPublishing(true);
     try {
-      let allowRunAsUser = true;
-      try {
-        allowRunAsUser = await canRunAsUser(e.nativeEvent);
-      } catch {
-        allowRunAsUser = false;
-      }
       const res = await apiClient.publishCustomChallengePost({
         challengeId: challenge.id,
-        allowRunAsUser,
+        allowRunAsUser: false,
       });
       onUpdateView(res.view);
-      if ((res.postedAs === 'USER' || res.postedAs === 'APP') && res.postUrl) {
+      if (res.postUrl) {
         await copyTextToClipboard(res.postUrl);
-        showToast({ appearance: 'success', text: 'Posted to subreddit! Link copied.' });
+        showToast({ appearance: 'success', text: 'Invite link copied!' });
       } else {
         const fallbackPayload = buildCustomChallengeSharePayload({
           title: res.view.title,
@@ -329,16 +307,14 @@ export function CustomChallengeViewPanel({
           hostTimeMs: res.view.challenge.hostTimeMs,
           timeLeftLabel: res.view.timeLeftLabel,
           postUrl: res.view.challenge.postUrl,
-          postId: res.view.challenge.postId,
           joinCode: res.view.challenge.joinCode ?? joinCode,
           mainPostUrl: todayPostUrl,
-          subredditName,
         });
         await copyTextToClipboard(fallbackPayload.copyLink);
-        showToast(`Post unavailable — join code ${joinCode} copied!`);
+        showToast(`Join code ${joinCode} copied!`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to publish challenge post.');
+      showToast(err instanceof Error ? err.message : 'Unable to copy challenge invite.');
     } finally {
       setPublishing(false);
     }
@@ -669,7 +645,7 @@ export function CustomChallengeViewPanel({
               className="subtile rounded-xl px-3 py-2 text-xs font-semibold text-ink-2"
               data-testid="challenge-custom-taunt-note"
             >
-              <span className="font-extrabold text-accent">u/{challenge.hostUsername}:</span> &ldquo;
+              <span className="font-extrabold text-accent">{challenge.hostUsername}:</span> &ldquo;
               {challenge.taunts.customNote}&rdquo;
             </div>
           )}
@@ -678,7 +654,7 @@ export function CustomChallengeViewPanel({
             <div className="subtile rounded-xl px-3 py-2">
               <div className="text-[10px] font-bold uppercase text-ink-3">
                 {challenge.hostTimeMs !== null
-                  ? `u/${challenge.hostUsername}'s Best`
+                  ? `${challenge.hostUsername}'s Best`
                   : 'Target Time'}
               </div>
               <div className="font-mono text-base font-extrabold text-ink">
@@ -726,8 +702,8 @@ export function CustomChallengeViewPanel({
                     key={p.userId}
                     className="inline-flex items-center gap-1.5 rounded-full bg-black/6 px-2.5 py-1 text-xs font-bold text-ink dark:bg-white/10"
                   >
-                    <AvatarCircle username={p.username} snoovatarUrl={p.snoovatarUrl} size="xs" />
-                    <span>u/{p.username}</span>
+                    <AvatarCircle username={p.username} avatarUrl={p.avatarUrl} size="xs" />
+                    <span>{p.username}</span>
                     {p.userId === challenge.hostUserId && (
                       <span className="font-mono text-[9px] font-extrabold text-accent">HOST</span>
                     )}
@@ -746,12 +722,12 @@ export function CustomChallengeViewPanel({
               <div className="flex min-w-0 items-center gap-2">
                 <AvatarCircle
                   username={challenge.hostUsername}
-                  snoovatarUrl={challenge.hostSnoovatarUrl}
+                  avatarUrl={challenge.hostAvatarUrl}
                   size="xs"
                 />
                 <div className="min-w-0">
                   <div className="truncate text-xs font-extrabold text-ink">
-                    Ready vs u/{challenge.hostUsername}&apos;s Ghost
+                    Ready vs {challenge.hostUsername}&apos;s Ghost
                   </div>
                   <div className="text-[11px] font-semibold text-ink-2">
                     {challenge.hostTimeMs !== null
@@ -775,7 +751,7 @@ export function CustomChallengeViewPanel({
               <span className="inline-flex items-center gap-1.5">
                 <Crown className="h-4 w-4 shrink-0 text-amber-500" />
                 <span>
-                  You&apos;ve been beaten by u/{view.hostBeatenByUsername} (
+                  You&apos;ve been beaten by {view.hostBeatenByUsername} (
                   {formatMs(view.hostBeatenByTimeMs)})
                 </span>
               </span>
@@ -899,7 +875,7 @@ export function CustomChallengeViewPanel({
                     className="btn btn-primary flex-1"
                   >
                     <Share2 className="h-4 w-4" />
-                    {publishing ? 'Publishing...' : 'Post Challenge to Subreddit'}
+                    {publishing ? 'Copying link...' : 'Copy Invite Link'}
                   </button>
                 )}
                 <button
@@ -995,7 +971,7 @@ export function CustomChallengeViewPanel({
             ) : view.viewerJoinStatus === 'pending' ? (
               <div className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2.5 text-xs font-extrabold text-amber-700 dark:text-amber-300">
                 <Clock className="h-4 w-4" />
-                Requested · Waiting for u/{challenge.hostUsername} to accept
+                Requested · Waiting for {challenge.hostUsername} to accept
               </div>
             ) : view.viewerJoinStatus === 'declined' ? (
               <div className="w-full rounded-xl bg-rose-500/15 px-3 py-2.5 text-center text-xs font-extrabold text-danger">
@@ -1061,8 +1037,8 @@ export function CustomChallengeViewPanel({
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <CountryFlag code={p.countryCode} size="inline" />
-                  <AvatarCircle username={p.username} snoovatarUrl={p.snoovatarUrl} size="xs" />
-                  <span className="truncate font-bold text-ink">u/{p.username}</span>
+                  <AvatarCircle username={p.username} avatarUrl={p.avatarUrl} size="xs" />
+                  <span className="truncate font-bold text-ink">{p.username}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
@@ -1117,7 +1093,7 @@ export function CustomChallengeViewPanel({
                     ? formatMs(challenge.hostTimeMs)
                     : challenge.ruleLabel,
               subheadline: beatByStr
-                ? `I beat u/${challenge.hostUsername}'s challenge by ${beatByStr}`
+                ? `I beat ${challenge.hostUsername}'s challenge by ${beatByStr}`
                 : view.title,
               stats: [
                 {
@@ -1132,13 +1108,12 @@ export function CustomChallengeViewPanel({
                 ...(beatByStr ? [{ label: 'Faster By', value: beatByStr }] : []),
               ],
               footerNote: profile
-                ? `u/${profile.username}`
-                : `Hosted by u/${challenge.hostUsername}`,
+                ? profile.username
+                : `Hosted by ${challenge.hostUsername}`,
               shareText: beatByStr
-                ? `I beat u/${challenge.hostUsername}'s challenge by ${beatByStr} on AtoZ 1v1!`
+                ? `I beat ${challenge.hostUsername}'s challenge by ${beatByStr} on AtoZ 1v1!`
                 : sharePayload.text,
               postUrl: sharePayload.url,
-              subredditName,
             };
           })()}
         />
@@ -1188,12 +1163,12 @@ export function CustomChallengeViewPanel({
                     <CountryFlag code={entry.countryCode} size="inline" />
                     <AvatarCircle
                       username={entry.username}
-                      snoovatarUrl={entry.snoovatarUrl}
+                      avatarUrl={entry.avatarUrl}
                       size="xs"
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="truncate font-bold text-ink">u/{entry.username}</span>
+                        <span className="truncate font-bold text-ink">{entry.username}</span>
                         {isHost && (
                           <span className="rounded-full bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-accent">
                             HOST
@@ -1244,10 +1219,10 @@ export function CustomChallengeViewPanel({
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="w-5 shrink-0 font-mono font-bold text-ink-3">—</span>
                       <CountryFlag code={p.countryCode} size="inline" />
-                      <AvatarCircle username={p.username} snoovatarUrl={p.snoovatarUrl} size="xs" />
+                      <AvatarCircle username={p.username} avatarUrl={p.avatarUrl} size="xs" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1">
-                          <span className="truncate font-bold text-ink">u/{p.username}</span>
+                          <span className="truncate font-bold text-ink">{p.username}</span>
                           {isHost && (
                             <span className="rounded-full bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-accent">
                               HOST

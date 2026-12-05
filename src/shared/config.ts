@@ -1,9 +1,9 @@
 /**
- * Centralized tunable configuration for AtoZ 1v1 on Reddit Devvit.
+ * Centralized tunable configuration for AtoZ 1v1 Desktop.
  * Keeping every gameplay threshold here makes tuning trivial without code hunts.
  */
 
-export const APP_VERSION = '0.0.38';
+export const APP_VERSION = '0.1.0';
 
 /**
  * Dev-only override for UTC day testing (e.g. '2026-11-30'). Keep null in production.
@@ -243,7 +243,7 @@ export const BOARD_CONFIG = {
   winStreakLateOffset: 1_000_000_000,
   dailyKeyTtlSec: 40 * 86400,
   monthlyKeyTtlSec: 400 * 86400,
-  snoovatarCacheTtlSec: 86400,
+  avatarCacheTtlSec: 86400,
   flairMinStreak: 3,
 } as const;
 

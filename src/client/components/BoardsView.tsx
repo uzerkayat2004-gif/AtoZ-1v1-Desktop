@@ -93,7 +93,7 @@ function LeaderboardRowCard({
 
         {isRanked && <CountryFlag code={country.code} size="inline" />}
 
-        <AvatarBadge username={row.username} snoovatarUrl={row.snoovatarUrl} size="xs" />
+        <AvatarBadge username={row.username} avatarUrl={row.avatarUrl} size="xs" />
 
         {row.isCurrentUser && (
           <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent">
@@ -196,11 +196,11 @@ function RankedPodium({ rows }: { rows: LeaderboardRow[] }) {
               <CountryFlag code={player.countryCode} size="podium" />
               <AvatarCircle
                 username={player.username}
-                snoovatarUrl={player.snoovatarUrl}
+                avatarUrl={player.avatarUrl}
                 size="xs"
               />
               <span className="min-w-0 max-w-full break-all text-center text-[11px] font-bold leading-tight text-ink sm:break-words sm:text-xs">
-                u/{player.username}
+                {player.username}
               </span>
             </div>
 
@@ -491,11 +491,11 @@ export function BoardsView({
                           </span>
                           <AvatarCircle
                             username={row.username}
-                            snoovatarUrl={row.snoovatarUrl}
+                            avatarUrl={row.avatarUrl}
                             size="xs"
                           />
                           <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-tight text-ink sm:text-xs">
-                            u/{row.username}
+                            {row.username}
                           </span>
                         </div>
                         <span className="shrink-0 font-mono text-[11px] font-extrabold text-ink">
@@ -538,11 +538,11 @@ export function BoardsView({
                       </span>
                       <AvatarCircle
                         username={entry.username}
-                        snoovatarUrl={entry.snoovatarUrl}
+                        avatarUrl={entry.avatarUrl}
                         size="xs"
                       />
                       <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-tight text-ink sm:text-xs">
-                        {entry.isBot ? entry.username : `u/${entry.username}`}
+                        {entry.username}
                       </span>
                       {entry.isBot && (
                         <span className="shrink-0 rounded-full bg-slate-500/15 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-ink-2">

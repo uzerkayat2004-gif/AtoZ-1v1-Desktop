@@ -3,7 +3,7 @@
     "featureId": "ranked",
     "name": "Ranked 1v1",
     "explainerClipId": "explain_feature_ranked",
-    "explainerScript": "Ranked 1v1. Race a real Redditor, best of three. Win to gain Elo and climb the tiers."
+    "explainerScript": "Quick Match 1v1. Race another challenger, best of three. Win to climb the ranks."
   },
   {
     "featureId": "invite",

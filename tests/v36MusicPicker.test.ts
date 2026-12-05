@@ -11,29 +11,15 @@ import {
   isValidMusicTrackId,
 } from '../src/shared/musicTracks';
 
-const hashStore = new Map<string, Record<string, string>>();
-vi.mock('@devvit/web/server', () => ({
-  redis: {
-    get: vi.fn(async () => undefined),
-    hGetAll: vi.fn(async (key: string) => ({ ...(hashStore.get(key) ?? {}) })),
-    hSet: vi.fn(async (key: string, fields: Record<string, string>) => {
-      hashStore.set(key, { ...(hashStore.get(key) ?? {}), ...fields });
-      return Object.keys(fields).length;
-    }),
-  },
-}));
-
-import { getProfile, REDIS_KEYS, updatePlayerPreferences } from '../src/server/core/redisStore';
-
-const ROOT = path.resolve(__dirname, '..');
-
 describe('v0.0.36 music catalog, assets & licenses', () => {
   it('ships 6 seamless CC0 MP3 tracks all under 1.5 MB and documented in assets/music/LICENSES.md', () => {
-    expect(Number(APP_VERSION.split('.')[2])).toBeGreaterThanOrEqual(36);
+    expect(APP_VERSION).toBe('0.1.0');
     expect(MUSIC_TRACKS).toHaveLength(6);
     expect(DEFAULT_MUSIC_TRACK_ID).toBe('chill-lofi');
     expect(isValidMusicTrackId('off')).toBe(true);
     expect(isValidMusicTrackId('bogus-track')).toBe(false);
+
+const ROOT = path.resolve(__dirname, '..');
 
     const licensePath = path.join(ROOT, 'assets', 'music', 'LICENSES.md');
     expect(fs.existsSync(licensePath)).toBe(true);
@@ -49,13 +35,6 @@ describe('v0.0.36 music catalog, assets & licenses', () => {
       expect(licenseText).toContain(path.basename(track.file));
       expect(formatTrackDuration(track.durationSec)).toMatch(/^\d+:\d{2}$/);
     }
-  });
-
-  it('keeps feed card splash.tsx isolated from BGM music and soundEngine', () => {
-    const splashSrc = fs.readFileSync(path.join(ROOT, 'src', 'client', 'splash.tsx'), 'utf8');
-    expect(splashSrc).not.toContain('soundEngine');
-    expect(splashSrc).not.toContain('musicTracks');
-    expect(splashSrc).not.toContain('useUiPrefs');
   });
 });
 
@@ -200,12 +179,12 @@ describe('v0.0.36 SoundEngine BGM picker, lazy load, switching, preview, visibil
     }
 
     vi.stubGlobal('document', {
-      baseURI: 'https://atoz.devvit.net/webview/build-42/game.html',
+      baseURI: 'https://atoz.local/webview/build-42/game.html',
     });
     vi.stubGlobal('window', {
       AudioContext: MockCtx,
       setTimeout: globalThis.setTimeout,
-      location: { href: 'https://atoz.devvit.net/webview/build-42/game.html' },
+      location: { href: 'https://atoz.local/webview/build-42/game.html' },
     });
     vi.stubGlobal(
       'fetch',
@@ -349,31 +328,18 @@ describe('v0.0.36 SoundEngine BGM picker, lazy load, switching, preview, visibil
   });
 });
 
-describe('v0.0.36 Redis music preference persistence', () => {
-  it('saves and reloads musicTrackId, musicVolume, musicEnabled, and battleMusicInMatches per player', async () => {
-    hashStore.clear();
-    hashStore.set(REDIS_KEYS.profile('t2_musicuser'), {
-      userId: 't2_musicuser',
-      username: 'music_u',
-      rating: '1000',
-    });
-
-    const updated = await updatePlayerPreferences({
-      userId: 't2_musicuser',
+describe('v0.0.36 local music preference persistence', () => {
+  it('saves and reloads musicTrackId, musicVolume, musicEnabled, and battleMusicInMatches via localStore', async () => {
+    const { localStore } = await import('../src/client/engine/localStore');
+    const updated = await localStore.updatePreferences({
       musicTrackId: 'synthwave-drive',
       musicVolume: 0.55,
       musicEnabled: true,
       battleMusicInMatches: true,
     });
-    expect(updated?.musicTrackId).toBe('synthwave-drive');
-    expect(updated?.musicVolume).toBe(0.55);
-    expect(updated?.musicEnabled).toBe(true);
-    expect(updated?.battleMusicInMatches).toBe(true);
-
-    const fetched = await getProfile('t2_musicuser');
-    expect(fetched?.musicTrackId).toBe('synthwave-drive');
-    expect(fetched?.musicVolume).toBe(0.55);
-    expect(fetched?.musicEnabled).toBe(true);
-    expect(fetched?.battleMusicInMatches).toBe(true);
+    expect(updated.profile.musicTrackId).toBe('synthwave-drive');
+    expect(updated.profile.musicVolume).toBe(0.55);
+    expect(updated.profile.musicEnabled).toBe(true);
+    expect(updated.profile.battleMusicInMatches).toBe(true);
   });
 });

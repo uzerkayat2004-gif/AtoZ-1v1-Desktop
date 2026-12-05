@@ -36,7 +36,7 @@ function ParticipantAvatarTag({
       <div className="relative">
         <AvatarCircle
           username={player.username}
-          snoovatarUrl={player.snoovatarUrl}
+          avatarUrl={player.avatarUrl}
           size="sm"
         />
         {winner && (
@@ -48,7 +48,7 @@ function ParticipantAvatarTag({
       <div className="min-w-0">
         <div className="flex items-center gap-1">
           <span className="truncate text-xs font-extrabold text-ink sm:text-sm">
-            {player.isBot ? player.username : `u/${player.username}`}
+            {player.username}
           </span>
           {player.isBot && (
             <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-slate-500/15 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-ink-2">
@@ -180,13 +180,13 @@ function CupWatchPlayer({
     if (isLastRound && match.roundKind === 'final' && champion) {
       return champion.isBot
         ? 'The bots took the Cup today!'
-        : `u/${champion.username} claims the Daily Cup!`;
+        : `${champion.username} claims the Daily Cup!`;
     }
     const diff = Math.abs(finishTiming.finishMs1 - finishTiming.finishMs2);
     const roundWinner = activeRound.winnerUserId === p1.userId ? p1 : p2;
     return diff < 350
       ? 'Photo finish!'
-      : `${roundWinner.isBot ? roundWinner.username : `u/${roundWinner.username}`} takes Round ${activeRound.roundNumber}!`;
+      : `${roundWinner.username} takes Round ${activeRound.roundNumber}!`;
   }, [activeRound, champion, elapsedMs, finishTiming, match.roundKind, match.roundLabel, p1, p2, roundIdx, rounds.length]);
 
   // Trigger non-overlapping voice commentary cue once when round finishes
@@ -280,8 +280,7 @@ function CupWatchPlayer({
                 {match.roundLabel} · Watch Replay
               </div>
               <h2 className="mt-0.5 text-lg font-extrabold text-ink sm:text-xl">
-                {p1.isBot ? p1.username : `u/${p1.username}`} vs{' '}
-                {p2.isBot ? p2.username : `u/${p2.username}`}
+                {p1.username} vs {p2.username}
               </h2>
             </div>
 
@@ -322,7 +321,7 @@ function CupWatchPlayer({
                 <div key={lane.player.userId} className="subtile space-y-1.5 rounded-2xl p-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="truncate font-extrabold text-ink">
-                      {lane.player.isBot ? `${lane.player.username} (Bot)` : `u/${lane.player.username}`}
+                      {lane.player.isBot ? `${lane.player.username} (Bot)` : lane.player.username}
                     </span>
                     <div className="flex items-center gap-2 font-mono font-bold">
                       <span className="rounded-md bg-black/6 px-1.5 py-0.5 text-[11px] text-ink-2 dark:bg-white/8">

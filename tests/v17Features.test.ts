@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { formatUtcDayKeyFromDate, parseDayKeyToUtcMs, getDuelChallengeForDay, getSoloChallengeForDay } from '../src/shared/calendar';
 import {
   buildCustomChallengeView,
@@ -35,70 +35,11 @@ import {
   getOrderedResultImageActions,
 } from '../src/client/utils/shareImage';
 
-const kvStore = new Map<string, string>();
-const hashStore = new Map<string, Record<string, string>>();
-const submitCustomPostMock = vi.fn();
-
-vi.mock('@devvit/web/client', () => ({
-  navigateTo: vi.fn(),
-  showToast: vi.fn(),
-  showShareSheet: vi.fn(),
-  canRunAsUser: vi.fn(async () => true),
-}));
-
-vi.mock('@devvit/web/server', () => ({
-  context: {
-    appName: 'atoz-1v1',
-    subredditName: 'atoz_1v1_dev',
-  },
-  reddit: {
-    submitCustomPost: submitCustomPostMock,
-    submitComment: vi.fn(),
-    getCurrentUsername: vi.fn(async () => 'uzkay2525'),
-  },
-  redis: {
-    get: vi.fn(async (k: string) => kvStore.get(k) ?? null),
-    set: vi.fn(async (k: string, v: string) => {
-      kvStore.set(k, String(v));
-      return 'OK';
-    }),
-    del: vi.fn(async (k: string) => {
-      const existed = kvStore.delete(k) ? 1 : 0;
-      hashStore.delete(k);
-      return existed;
-    }),
-    incrBy: vi.fn(async (k: string, delta: number) => {
-      const next = Number(kvStore.get(k) ?? '0') + delta;
-      kvStore.set(k, String(next));
-      return next;
-    }),
-    hGet: vi.fn(async (k: string, f: string) => hashStore.get(k)?.[f] ?? undefined),
-    hSet: vi.fn(async (k: string, obj: Record<string, string>) => {
-      const cur = hashStore.get(k) ?? {};
-      hashStore.set(k, { ...cur, ...obj });
-      return Object.keys(obj).length;
-    }),
-    hGetAll: vi.fn(async (k: string) => hashStore.get(k) ?? {}),
-    expire: vi.fn(async () => 1),
-    zScore: vi.fn(async () => undefined),
-    zCard: vi.fn(async () => 0),
-    zRange: vi.fn(async () => []),
-    zAdd: vi.fn(async () => 1),
-    zRevRank: vi.fn(async () => undefined),
-  },
-}));
-
 function addDays(dayKey: string, delta: number): string {
   return formatUtcDayKeyFromDate(new Date(parseDayKeyToUtcMs(dayKey) + delta * 86_400_000));
 }
 
 describe('AtoZ v0.0.17 — Canonical Rules, Sequences & Voice Lockstep (Sections 7 & 8)', () => {
-  beforeEach(() => {
-    kvStore.clear();
-    hashStore.clear();
-    submitCustomPostMock.mockReset();
-  });
-
   it('has 46 canonical rules with unique ruleId, unique explainerClipId, and exact manifest entries', () => {
     expect(RULE_REGISTRY).toHaveLength(46);
     expect(SOLO_RULES).toHaveLength(16);
@@ -184,7 +125,7 @@ describe('AtoZ v0.0.17 — Canonical Rules, Sequences & Voice Lockstep (Sections
     expect(getRuleById('duel:pressure')?.pressureShrink).toBe(true);
   });
 
-  it('prevents any Solo, 1v1, or Twist rule from repeating inside a 7-day window and locks schedule:{dayKey}', async () => {
+  it('prevents any Solo, 1v1, or Twist rule from repeating inside a 7-day window', () => {
     const soloHist: string[] = [];
     const duelHist: string[] = [];
     const twistHist: string[] = [];
@@ -203,19 +144,8 @@ describe('AtoZ v0.0.17 — Canonical Rules, Sequences & Voice Lockstep (Sections
       twistHist.push(tw.id);
     }
 
-    // Verify pickNoRepeatRuleForDayNumber directly too
     const picked = pickNoRepeatRuleForDayNumber('test-salt', SOLO_RULES, 500);
     expect(picked.mode).toBe('solo');
-
-    // Verify Redis schedule locking freezes the day's schedule
-    const { getOrLockDailySchedule } = await import('../src/server/core/redisStore');
-    const first = await getOrLockDailySchedule('2026-12-05');
-    kvStore.set(
-      'schedule:2026-12-05',
-      JSON.stringify({ ...first, soloRuleId: 'solo:alphabet-sandwich' })
-    );
-    const second = await getOrLockDailySchedule('2026-12-05');
-    expect(second.soloRuleId).toBe('solo:alphabet-sandwich');
   });
 
   it('supports Typo Tax zero-stun typingEngine option while still logging mistakes', () => {
@@ -233,54 +163,7 @@ describe('AtoZ v0.0.17 — Canonical Rules, Sequences & Voice Lockstep (Sections
   });
 });
 
-describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges, PB Ghosts & Safety (Sections 1-6)', () => {
-  beforeEach(() => {
-    kvStore.clear();
-    hashStore.clear();
-    submitCustomPostMock.mockReset();
-  });
-
-  it('saves PB ghost once per user per rule and overwrites only when strictly faster', async () => {
-    const { getUserRulePbGhost, saveUserRulePbGhostIfFaster } = await import(
-      '../src/server/core/redisStore'
-    );
-    const offsets1 = ALPHABET.map((_, i) => (i + 1) * 350);
-    const r1 = await saveUserRulePbGhostIfFaster({
-      userId: 'u_pb1',
-      username: 'Alice',
-      snoovatarUrl: null,
-      ruleId: 'custom:classic',
-      timeMs: 9100,
-      offsetsMs: offsets1,
-    });
-    expect(r1.updated).toBe(true);
-    expect(r1.ghost.timeMs).toBe(9100);
-
-    // Slower run does not overwrite
-    const rSlower = await saveUserRulePbGhostIfFaster({
-      userId: 'u_pb1',
-      username: 'Alice',
-      snoovatarUrl: null,
-      ruleId: 'custom:classic',
-      timeMs: 9500,
-      offsetsMs: offsets1,
-    });
-    expect(rSlower.updated).toBe(false);
-    expect((await getUserRulePbGhost('u_pb1', 'custom:classic'))?.timeMs).toBe(9100);
-
-    // Faster run overwrites cleanly
-    const rFaster = await saveUserRulePbGhostIfFaster({
-      userId: 'u_pb1',
-      username: 'Alice',
-      snoovatarUrl: null,
-      ruleId: 'custom:classic',
-      timeMs: 8748,
-      offsetsMs: ALPHABET.map((_, i) => (i + 1) * 330),
-    });
-    expect(rFaster.updated).toBe(true);
-    expect((await getUserRulePbGhost('u_pb1', 'custom:classic'))?.timeMs).toBe(8748);
-  });
-
+describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges & Safety', () => {
   it('validates typeable Player Limit (1-999 / No limit) and Time Open (5m-30d / No limit)', () => {
     expect(validateCustomPlayerLimit('0', false).ok).toBe(false);
     expect(validateCustomPlayerLimit('-5', false).ok).toBe(false);
@@ -316,7 +199,7 @@ describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges, PB Ghosts & Safety (
     const sampleGhost: GhostRun = {
       userId: 'u_host',
       username: 'HostUser',
-      snoovatarUrl: null,
+      avatarUrl: null,
       totalMs: 8800,
       offsetsMs: [340],
       isBot: false,
@@ -326,7 +209,7 @@ describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges, PB Ghosts & Safety (
       dayKey: '2026-12-01',
       hostUserId: 'u_host',
       hostUsername: 'HostUser',
-      hostSnoovatarUrl: null,
+      hostAvatarUrl: null,
       hostCountryCode: 'US',
       mode: 'live',
       ruleId: 'classic',
@@ -371,7 +254,7 @@ describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges, PB Ghosts & Safety (
     expect(withoutGhostView.isClosed).toBe(true);
   });
 
-  it('ships 50 Reddit-safe Friend Trash Talk clips (20 intro, 20 win, 10 respect) and enforces note safety filter', () => {
+  it('ships 50 clean Friend Trash Talk clips (20 intro, 20 win, 10 respect) and enforces note safety filter', () => {
     expect(FRIEND_INTRO_TAUNTS).toHaveLength(20);
     expect(FRIEND_WIN_TAUNTS).toHaveLength(20);
     expect(FRIEND_RESPECT_TAUNTS).toHaveLength(10);
@@ -392,51 +275,8 @@ describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges, PB Ghosts & Safety (
     expect(sanitizeCustomTauntMessage('check https://example.com').ok).toBe(false);
     expect(sanitizeCustomTauntMessage('ping u/someone now').ok).toBe(false);
     expect(sanitizeCustomTauntMessage('check r/all').ok).toBe(false);
-    expect(sanitizeCustomTauntMessage('hey @someone').ok).toBe(false);
+    expect(sanitizeCustomTauntMessage('ping @someone').ok).toBe(false);
     expect(sanitizeCustomTauntMessage('you suck shit').ok).toBe(false);
-  });
-
-  it('posts Custom Challenge strictly via runAs USER and returns user authorName (zero app fallback)', async () => {
-    const { submitUserOnlyCustomChallengePost } = await import('../src/server/core/redditHelpers');
-    const calls: Array<{ runAs: string; subredditName: string; title: string }> = [];
-
-    const userPost = await submitUserOnlyCustomChallengePost({
-      challengeId: 'ch_user1',
-      hostUsername: 'uzkay2525',
-      ruleLabel: 'Classic A→Z',
-      ruleDescription: 'Standard A to Z.',
-      hostTimeDisplay: '8.748s',
-      allowRunAsUser: true,
-      executor: async (opts) => {
-        calls.push({
-          runAs: opts.runAs,
-          subredditName: opts.subredditName,
-          title: opts.title,
-        });
-        return { id: 't3_custom999', authorName: 'uzkay2525' };
-      },
-    });
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.runAs).toBe('USER');
-    expect(userPost.postedAs).toBe('USER');
-    expect(userPost.authorName).toBe('uzkay2525');
-    expect(userPost.postId).toBe('t3_custom999');
-
-    // When allowRunAsUser is false, returns LINK_FALLBACK cleanly without posting as app
-    const blockedExec = vi.fn();
-    const blockedRes = await submitUserOnlyCustomChallengePost({
-      challengeId: 'ch_user2',
-      hostUsername: 'uzkay2525',
-      ruleLabel: 'Classic A→Z',
-      ruleDescription: 'Standard A to Z.',
-      hostTimeDisplay: '8.748s',
-      allowRunAsUser: false,
-      executor: blockedExec,
-    });
-    expect(blockedExec).not.toHaveBeenCalled();
-    expect(blockedRes.postedAs).toBe('LINK_FALLBACK');
-    expect(blockedRes.postId).toBeNull();
   });
 });
 
@@ -444,7 +284,7 @@ describe('AtoZ v0.0.17 — Result Image Capabilities & Layout (Section 10)', () 
   it('orders Share first, Save image second, Copy text third on Phone and hides Copy image when unsupported', () => {
     const mobileShareCaps = detectShareImageCapabilities({
       innerWidth: 390,
-      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Reddit',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Safari',
       hasCoarsePointer: true,
       hasFileCtor: true,
       navigatorShare: async () => undefined,
@@ -463,7 +303,7 @@ describe('AtoZ v0.0.17 — Result Image Capabilities & Layout (Section 10)', () 
 
     const mobileNoShareCaps = detectShareImageCapabilities({
       innerWidth: 390,
-      userAgent: 'Android Reddit',
+      userAgent: 'Android Mobile Chrome',
       hasCoarsePointer: true,
       hasFileCtor: true,
       hasClipboardItem: true,

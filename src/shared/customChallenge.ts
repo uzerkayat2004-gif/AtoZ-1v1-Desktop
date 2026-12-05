@@ -1,7 +1,7 @@
 import { formatLocalAndUtcTime, formatLocalTimeWithZone } from './calendar';
 import {
   containsUnsafeLinkOrMarkup,
-  isRedditSafeChallengeText,
+  isSafeChallengeText,
   sanitizeUserVisibleText,
 } from './communityChallenge';
 import { CUSTOM_RULES, type RuleDefinition } from './rules';
@@ -144,7 +144,7 @@ export function getCustomChallengeSequence(ruleId: CustomChallengeRuleId): strin
 }
 
 export function formatCustomChallengeTitle(hostUsername: string, ruleLabel: string): string {
-  return `u/${hostUsername} challenges you: ${ruleLabel}`;
+  return `${hostUsername} challenges you: ${ruleLabel}`;
 }
 
 export function getCustomChallengeJoinedCount(challenge: CustomChallenge): number {
@@ -218,8 +218,8 @@ export function validateCustomChallengeTitle(
   if (containsUnsafeLinkOrMarkup(trimmed)) {
     return { ok: false, error: 'Links and markup are not allowed in challenge names.' };
   }
-  if (!isRedditSafeChallengeText(trimmed)) {
-    return { ok: false, error: 'Please keep challenge names friendly and Reddit-safe.' };
+  if (!isSafeChallengeText(trimmed)) {
+    return { ok: false, error: 'Please keep challenge names friendly and safe.' };
   }
   return { ok: true, value: trimmed };
 }
@@ -241,8 +241,8 @@ export function validateCustomChallengeDescription(
   if (containsUnsafeLinkOrMarkup(trimmed)) {
     return { ok: false, error: 'Links and markup are not allowed in challenge descriptions.' };
   }
-  if (!isRedditSafeChallengeText(trimmed)) {
-    return { ok: false, error: 'Please keep challenge descriptions friendly and Reddit-safe.' };
+  if (!isSafeChallengeText(trimmed)) {
+    return { ok: false, error: 'Please keep challenge descriptions friendly and safe.' };
   }
   return { ok: true, value: trimmed };
 }
@@ -444,7 +444,7 @@ export function buildCustomChallengeView(params: {
       : null;
 
   const leaderBannerText = challengerLeaderBeatHost && hostBeatenByUsername && hostBeatenByGapMs !== null
-    ? `u/${hostBeatenByUsername} beat the host by ${formatChallengeGapSeconds(hostBeatenByGapMs)}`
+    ? `${hostBeatenByUsername} beat the host by ${formatChallengeGapSeconds(hostBeatenByGapMs)}`
     : firstCompleted &&
         firstCompleted.userId === challenge.hostUserId &&
         challenge.hostReclaimedAt

@@ -3,14 +3,9 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { APP_VERSION } from '../src/shared/config';
 
-describe('v0.0.35 Big 1v1 / Solo Switch & Desktop Preview Visibility', () => {
-  it('keeps the v0.0.35+ APP_VERSION and leaves the splash feed card untouched', () => {
-    expect(Number(APP_VERSION.split('.')[2])).toBeGreaterThanOrEqual(35);
-    const splashSrc = readFileSync(
-      resolve(__dirname, '..', 'src', 'client', 'splash.tsx'),
-      'utf8'
-    );
-    expect(splashSrc).not.toContain('today-podium-switch');
+describe('v0.0.35+ Big 1v1 / Solo Switch & Desktop Preview Visibility', () => {
+  it('uses standalone desktop APP_VERSION 0.1.0', () => {
+    expect(APP_VERSION).toBe('0.1.0');
   });
 
   it('removes tiny inside pills and lg:hidden desktop split from HomeView', () => {

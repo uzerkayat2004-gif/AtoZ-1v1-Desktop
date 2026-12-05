@@ -2,17 +2,7 @@ import './index.css';
 
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  context,
-  getShareData,
-  navigateTo,
-  navigateToPost,
-  showLoginPrompt,
-  showToast,
-} from '@devvit/web/client';
-import { isT3 } from '@devvit/shared-types/tid.js';
-import { Loader2, MessageSquareQuote, Play, RefreshCw, SkipForward, Swords } from 'lucide-react';
-import { readCustomChallengeIdFromPostData } from '../shared/challengeRouting';
+import { Loader2, MessageSquareQuote, Play, RefreshCw, SkipForward, Swords, X } from 'lucide-react';
 import { resolveInitialAppLanding } from '../shared/navigation';
 import { generateSequence } from '../shared/sequences';
 import { getViewerCupCeremonyOutcome, type CupCeremonyOutcome } from '../shared/cup';
@@ -26,7 +16,6 @@ import {
 import { RULE_REGISTRY } from '../shared/rules';
 import { DEFAULT_MUSIC_TRACK_ID, type MusicTrackId } from '../shared/musicTracks';
 import { getDailyAnnouncerForDay } from '../shared/voices';
-import { isMobileBrowserOutsideRedditApp } from '../shared/shareLinks';
 import type {
   BotDojoSession,
   BotPreset,
@@ -60,15 +49,26 @@ import { CupCeremonyModal } from './components/CupCeremonyModal';
 import { CustomChallengeViewPanel } from './components/CustomChallengeView';
 import { FeatureExplainerCard } from './components/FeatureExplainerCard';
 import { MyChallengesView } from './components/MyChallengesView';
-import { OpenInRedditAppCard } from './components/OpenInRedditAppCard';
 import { FriendDuelModal, QueueOverlay } from './components/QueueAndFriendModal';
 import { ScreenNavBar } from './components/ScreenNavBar';
 import { SettingsModal } from './components/SettingsModal';
 import { TopAudioControls } from './components/TopAudioControls';
 import { apiClient, syncServerClock } from './engine/apiClient';
+import {
+  initOpenGame,
+  installDesktopFrameGuards,
+  markOpenGameReady,
+  resolveOpenGamePlayerName,
+  subscribeOpenGameLifecycle,
+} from './engine/opengameBridge';
 import { soundEngine, type ActiveVoiceCaption } from './engine/soundEngine';
 import { useUiPrefs } from './hooks/useUiPrefs';
-import { resolveRuntimeSubredditName } from './utils/subreddit';
+import {
+  dismissToast,
+  showToast,
+  subscribeToasts,
+  type ToastPayload,
+} from './utils/toast';
 import {
   ArenaView,
   type ArenaSession,
@@ -107,7 +107,7 @@ type OfflineFriendOffer = {
   code?: string | undefined;
   friendUserId?: string | undefined;
   friendName: string;
-  friendSnoovatarUrl?: string | null | undefined;
+  friendAvatarUrl?: string | null | undefined;
   sequenceMode: SequenceMode;
 };
 
@@ -118,20 +118,10 @@ function readInitialUrlAndShareTokens(): {
   let roomCode: string | undefined;
   let challengeId: string | undefined;
   try {
-    const share = getShareData()?.trim() ?? '';
-    if (share.startsWith('challenge:')) {
-      challengeId = share.slice('challenge:'.length).trim() || undefined;
-    } else if (share.length === 5 && /^[A-Z0-9]{5}$/i.test(share)) {
-      roomCode = share.toUpperCase();
-    }
-  } catch {
-    // ignore
-  }
-  try {
     if (typeof window !== 'undefined' && window.location?.search) {
       const sp = new URLSearchParams(window.location.search);
-      const qRoom = sp.get('room')?.trim().toUpperCase();
-      if (!roomCode && qRoom && qRoom.length === 5) roomCode = qRoom;
+      const qJoin = (sp.get('join') ?? sp.get('room'))?.trim().toUpperCase();
+      if (qJoin && (qJoin.length === 5 || qJoin.length === 6)) roomCode = qJoin;
       const qChal = sp.get('challenge')?.trim();
       if (!challengeId && qChal) challengeId = qChal;
     }
@@ -156,7 +146,7 @@ function createGuestProfile(): PlayerProfile {
   return {
     userId: 'guest',
     username: 'Player',
-    snoovatarUrl: null,
+    avatarUrl: null,
     countryCode: 'US',
     countryUpdatedAt: 0,
     countryChosen: false,
@@ -292,11 +282,17 @@ export function App() {
   const [joiningCodeLoading, setJoiningCodeLoading] = useState(false);
   const [postDataChallengeId] = useState<string | null>(() => {
     try {
-      return readCustomChallengeIdFromPostData(context?.postData);
+      if (typeof window !== 'undefined' && window.location?.search) {
+        return new URLSearchParams(window.location.search).get('challenge')?.trim() || null;
+      }
+      return null;
     } catch {
       return null;
     }
   });
+  const [activeToast, setActiveToast] = useState<ToastPayload | null>(null);
+  const [hostMuted, setHostMuted] = useState(false);
+  const [hostPaused, setHostPaused] = useState(false);
   const [hubRefreshSeq, setHubRefreshSeq] = useState(0);
   const [offlineFriendOffer, setOfflineFriendOffer] = useState<OfflineFriendOffer | null>(null);
   const [ghostLoading, setGhostLoading] = useState(false);
@@ -583,12 +579,66 @@ export function App() {
   }, [postDataChallengeId, refreshCup]);
 
   const handleRequireLogin = useCallback(() => {
-    try {
-      showLoginPrompt();
-    } catch {
-      showToast('Please log in to Reddit to play!');
-    }
+    showToast('Ready to play!');
   }, []);
+
+  useEffect(() => subscribeToasts(setActiveToast), []);
+
+  useEffect(() => {
+    const unsubOg = subscribeOpenGameLifecycle({
+      onPlayerChange: (ogPlayer) => {
+        setInit((prev) => {
+          if (!prev?.profile) return prev;
+          const nextName = resolveOpenGamePlayerName(ogPlayer, prev.profile.username);
+          const nextId =
+            typeof ogPlayer.id === 'string' && ogPlayer.id.trim().length > 0
+              ? ogPlayer.id.trim()
+              : prev.profile.userId;
+          if (prev.profile.username === nextName && prev.profile.userId === nextId) {
+            return prev;
+          }
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              userId: nextId,
+              username: nextName,
+            },
+          };
+        });
+      },
+      onPauseChange: (paused) => {
+        setHostPaused(paused);
+        soundEngine.handleVisibilityChange(paused);
+        if (paused) {
+          soundEngine.stopActiveVoice();
+        }
+      },
+      onHostMuteChange: (muted) => {
+        setHostMuted(muted);
+      },
+    });
+    const unsubGuards = installDesktopFrameGuards(() => {
+      // Blur/visibility change hook keeps desktop keyboard focus clean
+    });
+    return () => {
+      unsubOg();
+      unsubGuards();
+    };
+  }, []);
+
+  useEffect(() => {
+    soundEngine.configureMix({
+      ...settings,
+      masterMuted: settings.masterMuted || hostMuted || hostPaused,
+    });
+  }, [hostMuted, hostPaused, settings]);
+
+  useEffect(() => {
+    if (!loading && init) {
+      markOpenGameReady();
+    }
+  }, [init, loading]);
 
   useEffect(() => {
     const unlock = () => soundEngine.unlockFromGesture();
@@ -608,6 +658,7 @@ export function App() {
     let active = true;
     void (async () => {
       try {
+        await initOpenGame();
         await syncServerClock();
         const data = await apiClient.getInit(postDataChallengeId);
         if (!active) return;
@@ -876,7 +927,7 @@ export function App() {
                 code: inviteCode,
                 friendUserId: statusRes.room?.host.userId,
                 friendName: statusRes.room?.host.username ?? 'Friend',
-                friendSnoovatarUrl: statusRes.room?.host.snoovatarUrl ?? null,
+                friendAvatarUrl: statusRes.room?.host.avatarUrl ?? null,
                 sequenceMode: statusRes.room?.sequenceMode ?? 'classic',
               });
             })
@@ -1068,7 +1119,6 @@ export function App() {
           twistSession,
           dayKey: twistSession.dayKey,
           postNumber: twistSession.postNumber ?? init?.postNumber ?? 1,
-          subredditName: init?.subredditName ?? null,
           sequence: twistSession.sequence,
           keyLog,
           viewer: data.profile ?? init?.profile ?? null,
@@ -1076,7 +1126,7 @@ export function App() {
       });
       void refreshInit();
     },
-    [init?.postNumber, init?.profile, init?.subredditName, refreshInit]
+    [init?.postNumber, init?.profile, refreshInit]
   );
 
   const launchTrollRace = useCallback(async () => {
@@ -1103,7 +1153,6 @@ export function App() {
           trollSession,
           dayKey: trollSession.dayKey,
           postNumber: trollSession.postNumber ?? init?.postNumber ?? 1,
-          subredditName: init?.subredditName ?? null,
           sequence: trollSession.sequence,
           keyLog,
           viewer: data.profile ?? init?.profile ?? null,
@@ -1111,7 +1160,7 @@ export function App() {
       });
       void refreshInit();
     },
-    [init?.postNumber, init?.profile, init?.subredditName, refreshInit]
+    [init?.postNumber, init?.profile, refreshInit]
   );
 
   const launchCustomChallengeRun = useCallback(
@@ -1245,7 +1294,7 @@ export function App() {
             code: offer.code,
             opponentUserId: offer.friendUserId,
             opponentUsername: offer.friendName,
-            opponentSnoovatarUrl: offer.friendSnoovatarUrl,
+            opponentAvatarUrl: offer.friendAvatarUrl,
             sequenceMode: offer.sequenceMode,
           });
           friendGhost = res.ghost;
@@ -1345,7 +1394,6 @@ export function App() {
           data,
           dayKey: race.dayKey,
           postNumber: race.postNumber ?? init?.postNumber ?? 1,
-          subredditName: init?.subredditName ?? null,
           sequence: race.sequence,
           keyLog,
           viewer: data.profile ?? init?.profile ?? null,
@@ -1353,7 +1401,7 @@ export function App() {
       });
       void refreshInit();
     },
-    [init?.postNumber, init?.profile, init?.subredditName, refreshInit]
+    [init?.postNumber, init?.profile, refreshInit]
   );
 
   const handleLiveMatchFound = useCallback(
@@ -1396,7 +1444,7 @@ export function App() {
           setOfflineFriendOffer({
             friendUserId: opp?.userId,
             friendName: opp?.username ?? 'Friend',
-            friendSnoovatarUrl: opp?.snoovatarUrl ?? null,
+            friendAvatarUrl: opp?.avatarUrl ?? null,
             sequenceMode: finalMatch.sequenceMode,
           });
           return;
@@ -1419,14 +1467,13 @@ export function App() {
           viewerUserId: viewerId,
           streakAfter,
           postNumber: finalMatch.postNumber ?? init?.postNumber ?? 1,
-          subredditName: init?.subredditName ?? null,
           lastRoundSequence,
           lastRoundKeyLog,
         },
       });
       void refreshInit();
     },
-    [init?.postNumber, init?.profile?.streak, init?.profile?.userId, init?.subredditName, refreshInit]
+    [init?.postNumber, init?.profile?.streak, init?.profile?.userId, refreshInit]
   );
 
   const handleStartRanked = useCallback(() => {
@@ -1535,7 +1582,6 @@ export function App() {
           response: res,
           viewer: init?.profile ?? createGuestProfile(),
           postNumber: init?.postNumber ?? 1,
-          subredditName: init?.subredditName ?? null,
           bestSplitMs: summary.bestSplitMs,
           avgAccuracyPct: summary.avgAccuracyPct,
           lastRoundSequence: summary.lastRoundSequence,
@@ -1544,7 +1590,7 @@ export function App() {
       });
       void refreshInit();
     },
-    [init?.postNumber, init?.profile, init?.subredditName, refreshInit]
+    [init?.postNumber, init?.profile, refreshInit]
   );
 
   const handleRefreshBoards = useCallback(async () => {
@@ -1607,26 +1653,6 @@ export function App() {
 
   const handlePlayTodayNavigation = useCallback(() => {
     if (!init) return;
-    if (init.todayPostId && init.todayPostId !== init.postId) {
-      const t3Id = init.todayPostId.startsWith('t3_') ? init.todayPostId : `t3_${init.todayPostId}`;
-      if (isT3(t3Id)) {
-        try {
-          navigateToPost(t3Id, { presentation: 'expanded' });
-          return;
-        } catch {
-          // fallback to URL or in-app today run below
-        }
-      }
-    }
-    if (init.todayPostUrl && init.todayPostId && init.todayPostId !== init.postId) {
-      try {
-        navigateTo(init.todayPostUrl);
-        return;
-      } catch {
-        // fallback to in-app today run below
-      }
-    }
-    // Always work even if today's separate Reddit post isn't created yet or navigateTo is unavailable
     setHomeTab('today');
     setScreen({ kind: 'home' });
     if (init.profile) {
@@ -1644,31 +1670,13 @@ export function App() {
   }
 
   if (loadError && !init) {
-    const mobileBrowserOutsideApp = isMobileBrowserOutsideRedditApp();
-    const resolvedSubreddit = resolveRuntimeSubredditName();
     return (
       <div className="dot-matrix flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--color-bg)] p-4 text-center text-ink">
-        {mobileBrowserOutsideApp ? (
-          <div className="w-full max-w-md space-y-3">
-            <OpenInRedditAppCard
-              postUrl={`https://www.reddit.com/r/${resolvedSubreddit}/`}
-              subredditName={resolvedSubreddit}
-              subtitle={loadError}
-            />
-            <button type="button" onClick={() => void refreshInit()} className="btn btn-secondary btn-sm">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry here
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="text-sm font-bold text-danger">{loadError}</p>
-            <button type="button" onClick={() => void refreshInit()} className="btn btn-primary">
-              <RefreshCw className="h-4 w-4" />
-              Retry
-            </button>
-          </>
-        )}
+        <p className="text-sm font-bold text-danger">{loadError}</p>
+        <button type="button" onClick={() => void refreshInit()} className="btn btn-primary">
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </button>
       </div>
     );
   }
@@ -1701,6 +1709,29 @@ export function App() {
 
   return (
     <div className="dot-matrix relative min-h-dvh overflow-x-hidden bg-[var(--color-bg)] text-ink">
+      {activeToast && (
+        <div
+          className={`fixed top-3 right-3 z-50 flex max-w-sm items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg backdrop-blur-md ${
+            activeToast.appearance === 'error'
+              ? 'border-danger/50 bg-rose-950/90 text-rose-100'
+              : activeToast.appearance === 'success'
+                ? 'border-win/50 bg-emerald-950/90 text-emerald-100'
+                : 'border-accent/40 bg-[var(--color-surface)]/95 text-ink'
+          }`}
+          role="status"
+          data-testid="inapp-toast"
+        >
+          <span className="flex-1">{activeToast.text}</span>
+          <button
+            type="button"
+            onClick={dismissToast}
+            className="rounded p-0.5 opacity-70 hover:opacity-100"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {screen.kind === 'arena' && (
         <AmbientAlphabetBg theme={theme} hidden={!settings.showAmbientBg} dimmed />
       )}
@@ -1836,7 +1867,6 @@ export function App() {
             createError={customCreateError}
             joiningCodeLoading={joiningCodeLoading}
             refreshSeq={hubRefreshSeq}
-            subredditName={init.subredditName}
             todayPostUrl={init.todayPostUrl}
             musicEnabled={isMusicUiEnabled}
             onToggleMusic={handleToggleMusic}
@@ -1864,7 +1894,6 @@ export function App() {
             profile={init.profile}
             loggedIn={Boolean(init.profile)}
             initialFocusResults={screen.focusResults}
-            subredditName={init.subredditName}
             todayPostUrl={init.todayPostUrl}
             musicEnabled={isMusicUiEnabled}
             onToggleMusic={handleToggleMusic}
@@ -2111,7 +2140,6 @@ export function App() {
             initialJoinCode={sharedRoomCode}
             autoCreate={autoCreateFriendRoom}
             todayPostUrl={init.todayPostUrl}
-            subredditName={init.subredditName}
             onMatched={(m) => {
               setAutoCreateFriendRoom(false);
               void handleLiveMatchFound(m);
@@ -2172,7 +2200,7 @@ export function App() {
                       <Play className="h-4 w-4 fill-current" />
                       {ghostLoading
                         ? 'Loading Ghost...'
-                        : `Race u/${offlineFriendOffer.friendName}'s Ghost`}
+                        : `Race ${offlineFriendOffer.friendName}'s Ghost`}
                     </button>
                     {offlineFriendOffer.code && (
                       <button

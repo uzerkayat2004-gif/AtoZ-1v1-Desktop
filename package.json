@@ -20,6 +20,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
+    "@opengamehq/sdk": "^0.5.1",
     "flag-icons": "^7.6.0",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.84.0",

@@ -4,7 +4,7 @@ import { SoundEngine } from '../src/client/engine/soundEngine';
 
 describe('Countdown timing (Solo 3-2-1-GO & synced 1v1 5-4-3-2-1-GO)', () => {
   beforeEach(() => {
-    vi.stubGlobal('document', { baseURI: 'https://atoz.devvit.net/game.html' });
+    vi.stubGlobal('document', { baseURI: 'https://atoz.local/game.html' });
   });
 
   afterEach(() => {

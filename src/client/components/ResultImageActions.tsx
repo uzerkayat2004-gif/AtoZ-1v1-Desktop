@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import { Check, Copy, Download, FileText, Share2, X } from 'lucide-react';
 import {
   detectShareImageCapabilities,
@@ -47,7 +47,7 @@ export function ResultImageActions({ spec, compact = false }: ResultImageActions
       try {
         showToast(outcome.toast);
       } catch {
-        // outside Devvit runtime (e.g. local preview)
+        // ignore toast failures outside interactive shells
       }
       window.setTimeout(() => {
         setStatusNotice((prev) => (prev === outcome.toast ? null : prev));

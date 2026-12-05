@@ -20,7 +20,7 @@ function makeHuman(id: string, name: string, rating = 1100) {
   return {
     userId: id,
     username: name,
-    snoovatarUrl: null,
+    avatarUrl: null,
     countryCode: 'US',
     rating,
     isBot: false as const,

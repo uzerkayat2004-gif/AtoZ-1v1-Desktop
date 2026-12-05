@@ -38,7 +38,6 @@ type CareerViewProps = {
   soloStatus: SoloStatus;
   postNumber: number;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   theme: ThemeMode;
   onOpenCountryPicker: () => void;
   onOpenMyChallenges?: (() => void) | undefined;
@@ -182,7 +181,6 @@ export function CareerView({
   soloStatus,
   postNumber,
   todayPostUrl,
-  subredditName,
   theme,
   onOpenCountryPicker,
   onOpenMyChallenges,
@@ -320,7 +318,7 @@ export function CareerView({
   const buildCardParams = (): ShareCardParams => ({
     variant: 'solo',
     username: profile.username,
-    snoovatarUrl: profile.snoovatarUrl,
+    avatarUrl: profile.avatarUrl,
     countryCode: profile.countryCode,
     challengeName: soloStatus.officialTimeMs ? "Today's Solo" : 'Solo Sprint PB',
     timeMs: soloStatus.officialTimeMs ?? profile.sprintPbMs,
@@ -330,7 +328,6 @@ export function CareerView({
     letterAvgMs: Object.keys(letterAvgMap).length > 0 ? letterAvgMap : undefined,
     slowestKey: slowTop3[0] ? { letter: slowTop3[0].letter, ms: slowTop3[0].avgMs } : undefined,
     postNumber,
-    subredditName,
     theme,
   });
 
@@ -369,14 +366,14 @@ export function CareerView({
           <div className="flex items-center gap-3">
             <AvatarCircle
               username={profile.username}
-              snoovatarUrl={profile.snoovatarUrl}
+              avatarUrl={profile.avatarUrl}
               size="lg"
             />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <CountryFlag code={country.code} size="inline" />
                 <h1 className="text-lg font-extrabold text-ink sm:text-xl">
-                  u/{profile.username}
+                  {profile.username}
                 </h1>
                 {placed ? (
                   <TierBadge tier={tierInfo.tier.name} size="xs" labelOverride={tierInfo.label} />
@@ -780,15 +777,14 @@ export function CareerView({
               : profile.sprintPbMs
                 ? formatMs(profile.sprintPbMs)
                 : `${profile.rating} Elo`,
-            subheadline: `u/${profile.username} · ${tierInfo.label}`,
+            subheadline: `${profile.username} · ${tierInfo.label}`,
             stats: [
               { label: 'Rating', value: `${profile.rating} Elo` },
               { label: 'Streak', value: `${profile.streak}d` },
             ],
             footerNote: `Day ${postNumber}`,
-            shareText: `u/${profile.username} on AtoZ 1v1 · ${profile.rating} Elo (${tierInfo.label}) · ${profile.streak}d streak`,
+            shareText: `${profile.username} on AtoZ 1v1 · ${profile.rating} Elo (${tierInfo.label}) · ${profile.streak}d streak`,
             postUrl: todayPostUrl,
-            subredditName,
             richCardParams: buildCardParams(),
           }}
         />
@@ -805,11 +801,10 @@ export function CareerView({
           headline: soloStatus.officialTimeMs
             ? formatMs(soloStatus.officialTimeMs)
             : `${profile.rating} Elo`,
-          subheadline: `u/${profile.username} · ${tierInfo.label}`,
+          subheadline: `${profile.username} · ${tierInfo.label}`,
           stats: [{ label: 'Rating', value: `${profile.rating} Elo` }],
-          shareText: `u/${profile.username} on AtoZ 1v1 · ${profile.rating} Elo`,
+          shareText: `${profile.username} on AtoZ 1v1 · ${profile.rating} Elo`,
           postUrl: todayPostUrl,
-          subredditName,
           richCardParams: buildCardParams(),
         }}
         onCopyAgain={() => void handleShareCard()}

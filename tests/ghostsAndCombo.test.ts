@@ -26,9 +26,9 @@ describe('Ghost replay, beaten count, and letter heatmap helpers', () => {
     expect(computeGhostCursorAtElapsed(offsets, 999)).toBe(3);
 
     const ghosts = [
-      { userId: '1', username: 'Fast', snoovatarUrl: null, totalMs: 4200, offsetsMs: [] },
-      { userId: '2', username: 'Mid', snoovatarUrl: null, totalMs: 5500, offsetsMs: [] },
-      { userId: '3', username: 'Slow', snoovatarUrl: null, totalMs: 7100, offsetsMs: [] },
+      { userId: '1', username: 'Fast', avatarUrl: null, totalMs: 4200, offsetsMs: [] },
+      { userId: '2', username: 'Mid', avatarUrl: null, totalMs: 5500, offsetsMs: [] },
+      { userId: '3', username: 'Slow', avatarUrl: null, totalMs: 7100, offsetsMs: [] },
     ];
     expect(countBeatenGhosts(5000, true, ghosts)).toEqual({ beaten: 2, total: 3 });
     expect(countBeatenGhosts(null, false, ghosts)).toEqual({ beaten: 0, total: 3 });
@@ -61,7 +61,7 @@ describe('Ghost replay, beaten count, and letter heatmap helpers', () => {
     const fastHuman = {
       userId: 't2_uzkay',
       username: 'uzkay2525',
-      snoovatarUrl: null,
+      avatarUrl: null,
       totalMs: 27161,
       offsetsMs: keyLogOffsets,
     };
@@ -88,7 +88,7 @@ describe('Ghost replay, beaten count, and letter heatmap helpers', () => {
           rank: 1,
           userId: 't2_uzkay',
           username: 'uzkay2525',
-          snoovatarUrl: null,
+          avatarUrl: null,
           countryCode: 'IN',
           score: 27161,
           displayValue: '27.161s',

@@ -32,9 +32,7 @@ import {
   VOICE_CHARACTERS,
   resolveRoundResultVoiceCategory,
 } from '../src/shared/voices';
-import { buildInitialMatchState } from '../src/server/core/matchmaking';
-import { advanceClockOnMatch } from '../src/server/core/matchEngine';
-import type { BoardTabId, LeaderboardResponse, LeaderboardRow, QueueParticipant } from '../src/shared/types';
+import type { BoardTabId, LeaderboardResponse, LeaderboardRow } from '../src/shared/types';
 
 const MANIFEST = JSON.parse(
   readFileSync(resolve(__dirname, '..', 'public', 'audio', 'voice', 'manifest.json'), 'utf8')
@@ -108,70 +106,6 @@ describe('v0.0.31 Part 3 — changesTyping & 1-round (Bo1) 1v1 daily rules', () 
     expect(
       resolveDaily1v1SeriesFormat([getRuleById('solo:typo-tax'), getRuleById('duel:handicap')], 3)
     ).toBe(3);
-  });
-
-  it('Bo1 relay 1v1 match ends cleanly after Round 1 with NO inter-round break', () => {
-    const p0: QueueParticipant = {
-      userId: 'u_p0',
-      username: 'alice',
-      snoovatarUrl: null,
-      rating: 1100,
-      isBot: false,
-      recentTimes: [4800],
-    };
-    const p1: QueueParticipant = {
-      userId: 'bot_smart_1',
-      username: 'KeyBot',
-      snoovatarUrl: null,
-      rating: 1100,
-      isBot: true,
-    };
-    const match = buildInitialMatchState({
-      matchId: 'm_relay_bo1',
-      dayKey: '2026-12-03',
-      mode: 'duel-daily',
-      queueOrigin: 'duel-daily',
-      unrankedBotFallback: false,
-      players: [p0, p1],
-      duelSpecOverride: getDuelChallengeByRuleId('duel:relay', 'solo:typo-tax'),
-      nowMs: 100_000,
-    });
-
-    expect(match.seriesFormat).toBe(1);
-    expect(match.letterCount).toBe(52);
-
-    match.status = 'racing';
-    match.roundStartAt = 105_000;
-    match.submissions[p0.userId] = {
-      userId: p0.userId,
-      finished: true,
-      validTimeMs: 14_200,
-      cursor: 52,
-      mistakes: 0,
-      accuracyPct: 100,
-      forfeited: false,
-      unverified: false,
-      submittedAtMs: 119_200,
-    };
-    match.submissions[p1.userId] = {
-      userId: p1.userId,
-      finished: true,
-      validTimeMs: 16_500,
-      cursor: 52,
-      mistakes: 1,
-      accuracyPct: 98,
-      forfeited: false,
-      unverified: false,
-      submittedAtMs: 121_500,
-    };
-
-    const res = advanceClockOnMatch(match, 121_600);
-    expect(res.next.status).toBe('finished');
-    expect(res.next.winnerUserId).toBe(p0.userId);
-    expect(res.next.scores[p0.userId]).toBe(1);
-    expect(res.next.scores[p1.userId]).toBe(0);
-    expect(res.next.roundHistory).toHaveLength(1);
-    expect(res.events.some((e) => e.type === 'match_result')).toBe(true);
   });
 });
 
@@ -448,7 +382,7 @@ describe('v0.0.31 Parts 4 & 5 — Richer feed card helpers & round/match result 
       rank,
       userId,
       username,
-      snoovatarUrl: null,
+      avatarUrl: null,
       countryCode: 'US',
       score,
       displayValue,

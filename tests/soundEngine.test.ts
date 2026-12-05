@@ -176,12 +176,12 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
     }
 
     vi.stubGlobal('document', {
-      baseURI: 'https://atoz.devvit.net/webview/build-42/game.html',
+      baseURI: 'https://atoz.local/webview/build-42/game.html',
     });
     vi.stubGlobal('window', {
       AudioContext: TrackedAudioContext,
       setTimeout: globalThis.setTimeout,
-      location: { href: 'https://atoz.devvit.net/webview/build-42/game.html' },
+      location: { href: 'https://atoz.local/webview/build-42/game.html' },
     });
     vi.stubGlobal(
       'fetch',
@@ -228,10 +228,10 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
 
   it('resolves asset paths relative to document.baseURI without root-anchoring', () => {
     expect(resolveWebviewAssetUrl('audio/voice/manifest.json')).toBe(
-      'https://atoz.devvit.net/webview/build-42/audio/voice/manifest.json'
+      'https://atoz.local/webview/build-42/audio/voice/manifest.json'
     );
     expect(resolveWebviewAssetUrl('/audio/music/lobby.mp3')).toBe(
-      'https://atoz.devvit.net/webview/build-42/audio/music/lobby.mp3'
+      'https://atoz.local/webview/build-42/audio/music/lobby.mp3'
     );
   });
 
@@ -256,9 +256,9 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
     engine.unlockFromGesture();
     await flushMicrotasks(12);
 
-    expect(fetchedUrls).toContain('https://atoz.devvit.net/webview/build-42/audio/voice/manifest.json');
-    expect(fetchedUrls).toContain('https://atoz.devvit.net/webview/build-42/audio/music/win.mp3');
-    expect(fetchedUrls).toContain('https://atoz.devvit.net/webview/build-42/audio/voice/roast_solo_fail/1.mp3');
+    expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/voice/manifest.json');
+    expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/music/win.mp3');
+    expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/voice/roast_solo_fail/1.mp3');
     // Unselected BGM loops stay unloaded until selected/started lazily
     expect(fetchedUrls.some((u) => u.includes('chill-lofi.mp3'))).toBe(false);
     expect(fetchedUrls.some((u) => u.includes('synthwave-drive.mp3'))).toBe(false);
@@ -378,7 +378,7 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
           }
         },
         setTimeout: globalThis.setTimeout,
-        location: { href: 'https://atoz.devvit.net/webview/build-42/game.html' },
+        location: { href: 'https://atoz.local/webview/build-42/game.html' },
       });
 
       const engine = new SoundEngine();

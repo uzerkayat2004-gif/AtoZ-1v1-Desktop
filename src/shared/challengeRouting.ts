@@ -30,10 +30,10 @@ export function readCustomChallengeIdFromPostData(postData: unknown): string | n
 }
 
 /**
- * Resolves the customChallengeId for a Reddit post using:
+ * Resolves the customChallengeId from launch context using:
  * 1. Explicit query parameter (`?challenge=...`)
- * 2. `postData.customChallengeId`
- * 3. Redis `post:{postId}:customChallengeId` (checking raw, bare, and `t3_`-prefixed keys)
+ * 2. Launch postData.customChallengeId
+ * 3. Stored host post mapping by post ID
  */
 export async function resolveCustomChallengeIdForPost(params: {
   queryChallengeId?: string | null | undefined;

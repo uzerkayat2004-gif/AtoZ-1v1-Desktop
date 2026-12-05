@@ -3,14 +3,13 @@ import { formatPlacementLabel, getTierInfo, isPlaced } from '../../shared/elo';
 import { ALPHABET } from '../../shared/sequences';
 import { getFlagRawSvg } from '../components/flagUtils';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { resolveRuntimeSubredditName } from '../utils/subreddit';
 import { formatMs } from './typingEngine';
 
 export { copyTextToClipboard };
 
 export type ShareCardOpponent = {
   username: string;
-  snoovatarUrl?: string | null | undefined;
+  avatarUrl?: string | null | undefined;
   countryCode?: string | undefined;
   isBot?: boolean | undefined;
 };
@@ -18,7 +17,7 @@ export type ShareCardOpponent = {
 export type ShareCardParams = {
   variant?: 'solo' | 'match' | 'cup' | 'twist' | undefined;
   username: string;
-  snoovatarUrl?: string | null | undefined;
+  avatarUrl?: string | null | undefined;
   countryCode?: string | undefined;
   challengeName: string;
   timeMs: number | null;
@@ -34,7 +33,6 @@ export type ShareCardParams = {
   letterAvgMs?: Record<string, number> | undefined;
   slowestKey?: { letter: string; ms: number } | undefined;
   postNumber: number;
-  subredditName?: string | null | undefined;
   postUrl?: string | null | undefined;
   timestampMs?: number | undefined;
   theme: 'light' | 'dark';
@@ -342,10 +340,10 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
 
   // Load images cleanly in parallel
   const [selfAvatarImg, selfFlagImg, oppAvatarImg, oppFlagImg] = await Promise.all([
-    params.snoovatarUrl ? loadImageSafe(params.snoovatarUrl) : Promise.resolve(null),
+    params.avatarUrl ? loadImageSafe(params.avatarUrl) : Promise.resolve(null),
     loadSvgFlagImage(params.countryCode),
-    params.opponent?.snoovatarUrl
-      ? loadImageSafe(params.opponent.snoovatarUrl)
+    params.opponent?.avatarUrl
+      ? loadImageSafe(params.opponent.avatarUrl)
       : Promise.resolve(null),
     params.opponent ? loadSvgFlagImage(params.opponent.countryCode) : Promise.resolve(null),
   ]);
@@ -402,7 +400,7 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
 
     const labelY = avatarY + 92;
     const drawNameWithFlag = (name: string, centerX: number, flagImg: HTMLImageElement | null) => {
-      const handle = `u/${name}`;
+      const handle = name;
       ctx.font = '800 25px "Outfit", system-ui, sans-serif';
       const tw = ctx.measureText(handle).width;
       const fw = flagImg ? 28 : 0;
@@ -434,7 +432,7 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
       false
     );
 
-    const handle = `u/${params.username}`;
+    const handle = params.username;
     ctx.font = '800 34px "Outfit", system-ui, sans-serif';
     const tw = ctx.measureText(handle).width;
     const fw = selfFlagImg ? 38 : 0;
@@ -639,7 +637,7 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
   ctx.font = '700 28px "Outfit", system-ui, sans-serif';
   drawWrappedCenterText(ctx, `“${pickCardTagline(params)}”`, cx, taglineY, contentW - 36, 38);
 
-  // 8. Footer: post link or subreddit + small A->Z mark
+  // 8. Footer: link + small A->Z mark
   const footerY = height - safe - 58;
   ctx.strokeStyle = borderCol;
   ctx.lineWidth = 2;
@@ -648,10 +646,9 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
   ctx.lineTo(contentX + contentW, footerY - 38);
   ctx.stroke();
 
-  const cleanSub = resolveRuntimeSubredditName(params.subredditName);
   const footerLink = params.postUrl
     ? params.postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 58)
-    : `reddit.com/r/${cleanSub}`;
+    : 'AtoZ 1v1 on OpenGame';
   ctx.textAlign = 'left';
   ctx.fillStyle = inkMuted;
   ctx.font = '800 22px "Outfit", system-ui, sans-serif';
@@ -668,7 +665,6 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
 }
 
 export function formatShareTextFallback(params: ShareCardParams): string {
-  const cleanSub = resolveRuntimeSubredditName(params.subredditName);
   const timePart = params.timeMs !== null ? ` ${formatMs(params.timeMs)}` : '';
   const rankPart =
     params.rankToday !== null && params.rankToday !== undefined ? ` | #${params.rankToday} today` : '';
@@ -677,7 +673,7 @@ export function formatShareTextFallback(params: ShareCardParams): string {
       ? ` | ${params.eloDelta >= 0 ? `+${params.eloDelta}` : params.eloDelta} Elo`
       : '';
   const streakPart = params.streak > 0 ? ` | 🔥${params.streak}d` : '';
-  return `AtoZ Day ${params.postNumber} · ${params.challengeName}${timePart}${rankPart}${eloPart}${streakPart} — Beat me on r/${cleanSub}`;
+  return `AtoZ Day ${params.postNumber} · ${params.challengeName}${timePart}${rankPart}${eloPart}${streakPart} — Play AtoZ 1v1`;
 }
 
 export async function copyShareCardOrText(

@@ -187,7 +187,7 @@ export function buildTwistBossGhost(params: {
   return {
     userId: boss.id,
     username: boss.name,
-    snoovatarUrl: null,
+    avatarUrl: null,
     totalMs: monotonic[monotonic.length - 1] ?? params.targetMs,
     offsetsMs: monotonic,
     isBot: true,

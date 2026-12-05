@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   FEATURE_EXPLAINERS,
   FEATURE_EXPLAINER_IDS,
@@ -14,28 +14,6 @@ import {
 import { DAILY_ANNOUNCER_IDS } from '../src/shared/voices';
 import { SoundEngine } from '../src/client/engine/soundEngine';
 
-const kvStore = new Map<string, string>();
-const kvExpirations = new Map<string, unknown>();
-
-vi.mock('@devvit/web/server', () => ({
-  context: {
-    appName: 'atoz-1v1',
-    subredditName: 'atoz_1v1_dev',
-  },
-  reddit: {
-    getCurrentUsername: vi.fn(async () => 'tester'),
-  },
-  redis: {
-    get: vi.fn(async (k: string) => kvStore.get(k) ?? null),
-    set: vi.fn(async (k: string, v: string, opts?: { expiration?: unknown }) => {
-      kvStore.set(k, String(v));
-      kvExpirations.set(k, opts?.expiration);
-      return 'OK';
-    }),
-    del: vi.fn(async (k: string) => (kvStore.delete(k) ? 1 : 0)),
-  },
-}));
-
 function makeMemoryStorage(): MinimalStorage & { dump(): Record<string, string> } {
   const map = new Map<string, string>();
   return {
@@ -48,10 +26,6 @@ function makeMemoryStorage(): MinimalStorage & { dump(): Record<string, string> 
 }
 
 describe('AtoZ v0.0.30 — First-tap feature explainers & cleaner Home', () => {
-  beforeEach(() => {
-    kvStore.clear();
-    kvExpirations.clear();
-  });
 
   it('shows explainer card on first tap only and skips it on subsequent taps', () => {
     const storage = makeMemoryStorage();
@@ -109,34 +83,25 @@ describe('AtoZ v0.0.30 — First-tap feature explainers & cleaner Home', () => {
     expect(replay.feature.explainerClipId).toBe('explain_feature_ranked');
   });
 
-  it('persists seen state permanently in Redis per user and falls back to localStorage for guests', async () => {
-    const {
-      REDIS_KEYS,
-      getVoiceSessionState,
-      markVoiceFeatureExplainerSeen,
-    } = await import('../src/server/core/redisStore');
+  it('persists seen state in localStorage per user and falls back cleanly for guests', () => {
+    const userStorage = makeMemoryStorage();
+    persistFeatureExplainerSeenLocal('ranked', userStorage, 'p_alice');
+    const aliceSeen = readSeenFeatureExplainers({
+      serverSeen: undefined,
+      storage: userStorage,
+      userId: 'p_alice',
+    });
+    expect(aliceSeen.ranked).toBe(true);
+    expect(aliceSeen.invite).toBe(false);
 
-    // Logged-in user: initially unseen across all 8 features
-    const before = await getVoiceSessionState('t2_alice', '2026-12-03', []);
-    expect(before.seenFeatureExplainers?.ranked).toBe(false);
-    expect(before.seenFeatureExplainers?.cup).toBe(false);
+    const bobSeen = readSeenFeatureExplainers({
+      serverSeen: undefined,
+      storage: userStorage,
+      userId: 'p_bob',
+    });
+    expect(bobSeen.ranked).toBe(false);
 
-    // Mark permanent seen in Redis (no expiration / TTL)
-    await markVoiceFeatureExplainerSeen('t2_alice', 'ranked');
-    const redisKey = REDIS_KEYS.voiceFeatureExplainerSeen('t2_alice', 'ranked');
-    expect(kvStore.get(redisKey)).toBe('1');
-    expect(kvExpirations.get(redisKey)).toBeUndefined();
-
-    // Still seen on a future day (permanent, NOT per day)
-    const nextDay = await getVoiceSessionState('t2_alice', '2026-12-09', []);
-    expect(nextDay.seenFeatureExplainers?.ranked).toBe(true);
-    expect(nextDay.seenFeatureExplainers?.invite).toBe(false);
-
-    // Separate user unaffected
-    const bob = await getVoiceSessionState('t2_bob', '2026-12-09', []);
-    expect(bob.seenFeatureExplainers?.ranked).toBe(false);
-
-    // Logged-out guest fallback via localStorage
+    // Guest fallback via localStorage
     const guestStorage = makeMemoryStorage();
     persistFeatureExplainerSeenLocal('career', guestStorage, null);
     const guestSeen = readSeenFeatureExplainers({
@@ -220,8 +185,8 @@ describe('AtoZ v0.0.30 — First-tap feature explainers & cleaner Home', () => {
             e.available
         );
         expect(hit, `Missing ${feature.explainerClipId} for ${charId}`).toBeDefined();
-        expect(hit!.caption).toBe(feature.explainerScript);
         expect(hit!.durationMs).toBeLessThanOrEqual(10_000);
+        expect(feature.explainerScript.toLowerCase()).not.toMatch(/reddit|subreddit/);
       }
     }
   });

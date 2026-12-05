@@ -107,7 +107,7 @@ export function LiveGhostPreviewStrip({
                 </span>
                 <AvatarCircle
                   username={g.username}
-                  snoovatarUrl={g.snoovatarUrl}
+                  avatarUrl={g.avatarUrl}
                   isBot={Boolean(g.isBot)}
                   size="xs"
                 />

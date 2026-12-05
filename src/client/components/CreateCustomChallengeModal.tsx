@@ -1,5 +1,4 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { canRunAsUser } from '@devvit/web/client';
 import {
   AlertTriangle,
   Check,
@@ -264,17 +263,9 @@ export function CreateChallengeForm({
   const submitWithStrategy = async (
     usePbGhost: boolean,
     skipGhost: boolean,
-    e?: ReactMouseEvent<HTMLButtonElement>
+    _e?: ReactMouseEvent<HTMLButtonElement>
   ) => {
     if (hasValidationError || quotaExhausted || creating) return;
-    let allowRunAsUser = false;
-    if (e && (usePbGhost || skipGhost)) {
-      try {
-        allowRunAsUser = await canRunAsUser(e.nativeEvent);
-      } catch {
-        allowRunAsUser = false;
-      }
-    }
     onCreateAndPlay({
       mode,
       ruleId,
@@ -290,7 +281,7 @@ export function CreateChallengeForm({
       approveJoiners,
       usePbGhost,
       skipGhost,
-      allowRunAsUser,
+      allowRunAsUser: false,
       taunts: tauntCheck.ok ? tauntCheck.value : undefined,
     });
   };

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { connectRealtime, showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import { buildFriendRoomSharePayload } from '../../shared/shareLinks';
 import { ArrowLeft, Check, Copy, Home, Link2, Loader2, Play, Swords, Users, X } from 'lucide-react';
 import { formatLocalAndUtcTime } from '../../shared/calendar';
 import {
   FRIEND_ROOM_CONFIG,
   MATCHMAKING_CONFIG,
-  getUserRealtimeChannel,
 } from '../../shared/config';
 import { SEQUENCE_LABELS } from '../../shared/sequences';
 import {
@@ -18,7 +17,6 @@ import type {
   FriendRoom,
   MatchState,
   QueueType,
-  RealtimeUserEvent,
   SequenceMode,
 } from '../../shared/types';
 import { apiClient } from '../engine/apiClient';
@@ -63,23 +61,12 @@ function QueueSearchDialog({
       if (!cancelled) setWaitedMs(Date.now() - startMs);
     }, 100);
 
-    const realtimeConn = connectRealtime({
-      channel: getUserRealtimeChannel(userId),
-      onMessage: (raw) => {
-        if (cancelled) return;
-        const msg = raw as RealtimeUserEvent;
-        if (msg && msg.type === 'match_found' && msg.match) {
-          soundEngine.playMatchFound('thock');
-          onMatched(msg.match);
-        }
-      },
-    });
-
     void apiClient
       .joinQueue(queue)
       .then((res) => {
         if (cancelled) return;
         if (res.status === 'matched' && res.match) {
+          soundEngine.playMatchFound('thock');
           onMatched(res.match);
         } else if (res.status === 'bot-available') {
           setBotOfferAvailable(true);
@@ -97,6 +84,7 @@ function QueueSearchDialog({
         .then((res) => {
           if (cancelled) return;
           if (res.status === 'matched' && res.match) {
+            soundEngine.playMatchFound('thock');
             onMatched(res.match);
           } else if (res.status === 'bot-available') {
             setBotOfferAvailable(true);
@@ -111,7 +99,6 @@ function QueueSearchDialog({
       cancelled = true;
       window.clearInterval(tickInterval);
       window.clearInterval(pollInterval);
-      void realtimeConn.disconnect();
     };
   }, [queue, userId, onMatched]);
 
@@ -123,7 +110,7 @@ function QueueSearchDialog({
   const statusText = botOfferAvailable
     ? 'No human opponents matched after 20s — ready to play a Smart Bot?'
     : waitedMs >= targetSec * 650
-      ? 'Widening rating search across Reddit...'
+      ? 'Widening rating search across active players...'
       : waitedMs >= 3000
         ? 'Expanding skill range...'
         : 'Searching for an online opponent...';
@@ -262,7 +249,6 @@ type FriendDuelModalProps = {
   initialJoinCode?: string | undefined;
   autoCreate?: boolean | undefined;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   onMatched: (match: MatchState) => void;
   onRecordGhostForRoom?: ((room: FriendRoom) => void) | undefined;
   onClose: () => void;
@@ -274,7 +260,6 @@ function FriendDuelDialogBody({
   initialJoinCode,
   autoCreate = false,
   todayPostUrl,
-  subredditName,
   onMatched,
   onRecordGhostForRoom,
   onClose,
@@ -284,7 +269,6 @@ function FriendDuelDialogBody({
   initialJoinCode?: string | undefined;
   autoCreate?: boolean | undefined;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   onMatched: (match: MatchState) => void;
   onRecordGhostForRoom?: ((room: FriendRoom) => void) | undefined;
   onClose: () => void;
@@ -328,17 +312,6 @@ function FriendDuelDialogBody({
     if (!room) return;
     let active = true;
 
-    const rtConn = connectRealtime({
-      channel: getUserRealtimeChannel(userId),
-      onMessage: (raw) => {
-        if (!active) return;
-        const msg = raw as RealtimeUserEvent;
-        if (msg && msg.type === 'friend_joined' && msg.code === room.code) {
-          onMatched(msg.match);
-        }
-      },
-    });
-
     const poll = window.setInterval(() => {
       void apiClient
         .getRoomStatus(room.code)
@@ -353,7 +326,6 @@ function FriendDuelDialogBody({
     return () => {
       active = false;
       window.clearInterval(poll);
-      void rtConn.disconnect();
     };
   }, [room, userId, onMatched]);
 
@@ -499,7 +471,6 @@ function FriendDuelDialogBody({
                       const payload = buildFriendRoomSharePayload({
                         code: room.code,
                         todayPostUrl,
-                        subredditName,
                       });
                       void copyTextToClipboard(payload.copyLink);
                       setCopied(true);
@@ -518,7 +489,6 @@ function FriendDuelDialogBody({
                       const payload = buildFriendRoomSharePayload({
                         code: room.code,
                         todayPostUrl,
-                        subredditName,
                       });
                       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
                         void navigator
@@ -665,7 +635,6 @@ export function FriendDuelModal({
   initialJoinCode,
   autoCreate,
   todayPostUrl,
-  subredditName,
   onMatched,
   onRecordGhostForRoom,
   onClose,
@@ -679,7 +648,6 @@ export function FriendDuelModal({
       initialJoinCode={initialJoinCode}
       autoCreate={autoCreate}
       todayPostUrl={todayPostUrl}
-      subredditName={subredditName}
       onMatched={onMatched}
       onRecordGhostForRoom={onRecordGhostForRoom}
       onClose={onClose}

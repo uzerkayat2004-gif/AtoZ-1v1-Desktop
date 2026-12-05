@@ -365,7 +365,7 @@ export function buildGremlinGhost(params: {
   return {
     userId: 'gremlin:daily',
     username: 'TheGremlin',
-    snoovatarUrl: null,
+    avatarUrl: null,
     totalMs,
     offsetsMs: buildBotGhostOffsets(totalMs, letterCount),
     isBot: true,

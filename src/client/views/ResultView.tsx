@@ -7,7 +7,6 @@ import {
   Crown,
   Flame,
   Image as ImageIcon,
-  Lightbulb,
   MessageSquare,
   RotateCcw,
   Sparkles,
@@ -15,12 +14,12 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { canRunAsUser, connectRealtime, showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import {
   buildWordleEmojiGrid,
   formatWordleResultComment,
 } from '../../shared/communityChallenge';
-import { LIVE_MATCH_CONFIG, MATCH_EMOTES, getMatchRealtimeChannel } from '../../shared/config';
+import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../shared/config';
 import { formatChallengeGapSeconds } from '../../shared/customChallenge';
 import { formatPlacementLabel, getTierInfo, isPlaced } from '../../shared/elo';
 import { analyzeKeyLogHeatmap } from '../../shared/ghosts';
@@ -36,7 +35,6 @@ import type {
   MatchEmote,
   MatchState,
   PlayerProfile,
-  RealtimeMatchEvent,
   ShareRequest,
   SoloFinishResponse,
   ThemeMode,
@@ -52,7 +50,6 @@ import type {
 import { AvatarBadge } from '../components/AvatarBadge';
 import { ResultImageActions } from '../components/ResultImageActions';
 import { ShareCardModal } from '../components/ShareCardModal';
-import { SuggestChallengeModal } from '../components/SuggestChallengeModal';
 import { TierBadge } from '../components/TierBadge';
 import { apiClient, getServerNowMs } from '../engine/apiClient';
 import {
@@ -71,7 +68,6 @@ export type SoloResultPayload = {
   data: SoloFinishResponse;
   dayKey: string;
   postNumber: number;
-  subredditName?: string | null | undefined;
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
@@ -83,7 +79,6 @@ export type MatchResultPayload = {
   viewerUserId: string;
   streakAfter: number;
   postNumber: number;
-  subredditName?: string | null | undefined;
   lastRoundSequence?: string[] | undefined;
   lastRoundKeyLog?: KeyLogEntry[] | undefined;
 };
@@ -104,7 +99,6 @@ export type CupResultPayload = {
   response: CupFinishMatchResponse;
   viewer: PlayerProfile;
   postNumber: number;
-  subredditName?: string | null | undefined;
   bestSplitMs: number;
   avgAccuracyPct: number;
   lastRoundSequence?: string[] | undefined;
@@ -117,7 +111,6 @@ export type TwistResultPayload = {
   twistSession: TwistStartResponse;
   dayKey: string;
   postNumber: number;
-  subredditName?: string | null | undefined;
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
@@ -129,7 +122,6 @@ export type TrollResultPayload = {
   trollSession: TrollStartResponse;
   dayKey: string;
   postNumber: number;
-  subredditName?: string | null | undefined;
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
@@ -179,27 +171,6 @@ type ResultViewProps = {
   onBackHome: () => void;
 };
 
-function TomorrowChallengePromptCard({ onOpen }: { onOpen: () => void }) {
-  return (
-    <div className="subtile space-y-2 rounded-2xl p-3 text-left">
-      <div className="flex items-start gap-2 text-xs font-semibold text-ink-2">
-        <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-        <span>
-          Pick tomorrow&apos;s challenge 👇 Comment your idea starting with{' '}
-          <code className="rounded bg-black/8 px-1 py-0.5 font-mono text-[11px] font-bold text-ink dark:bg-white/10">
-            !challenge
-          </code>{' '}
-          , the top-voted one becomes tomorrow&apos;s AtoZ.
-        </span>
-      </div>
-      <button type="button" onClick={onOpen} className="btn btn-secondary btn-sm w-full">
-        <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
-        Suggest a challenge
-      </button>
-    </div>
-  );
-}
-
 export function ResultView({
   result,
   theme,
@@ -225,7 +196,6 @@ export function ResultView({
   } | null>(null);
   const [shareUserNote, setShareUserNote] = useState('');
   const [postedTodayState, setPostedTodayState] = useState(postedResultToday);
-  const [suggestOpen, setSuggestOpen] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [cardCopyMsg, setCardCopyMsg] = useState<string | null>(null);
   const [copyingCard, setCopyingCard] = useState(false);
@@ -563,32 +533,22 @@ export function ResultView({
     return () => cancelAnimationFrame(raf);
   }, [eloAfterPct, result.kind]);
 
-  // Post-match realtime for Rematch votes & Quick Emotes + countdown timer
+  // Post-match polling for Rematch votes & countdown timer
   useEffect(() => {
     if (result.kind !== 'match') return;
     const matchId = result.match.matchId;
-    const viewerUserId = result.viewerUserId;
     let active = true;
 
-    const conn = connectRealtime({
-      channel: getMatchRealtimeChannel(matchId),
-      onMessage: (raw) => {
-        if (!active) return;
-        const msg = raw as RealtimeMatchEvent;
-        if (!msg) return;
-
-        if (msg.type === 'match_emote') {
-          if (msg.userId !== viewerUserId) {
-            showEmoteBubble(msg.userId, msg.emote);
-          }
-        } else if (msg.type === 'rematch_update') {
-          setLiveMatch(msg.match);
-        } else if (msg.type === 'rematch_ready' && !rematchEnteredRef.current) {
-          rematchEnteredRef.current = true;
-          onRematchReady?.(msg.newMatch);
-        }
-      },
-    });
+    const pollTimer = window.setInterval(() => {
+      if (!active || rematchEnteredRef.current) return;
+      void apiClient
+        .getMatchState(matchId)
+        .then((res) => {
+          if (!active) return;
+          setLiveMatch(res.match);
+        })
+        .catch(() => undefined);
+    }, 1500);
 
     const secTimer = window.setInterval(() => {
       if (!active) return;
@@ -603,10 +563,10 @@ export function ResultView({
 
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
       window.clearInterval(secTimer);
-      void conn.disconnect();
     };
-  }, [liveMatch?.rematchDeadlineAt, onRematchReady, result, showEmoteBubble]);
+  }, [liveMatch?.rematchDeadlineAt, result]);
 
   const soloAnalysis = useMemo(() => {
     if (result.kind !== 'solo' || !result.sequence?.length || !result.keyLog?.length) return null;
@@ -684,55 +644,37 @@ export function ResultView({
     setPendingShare({ payload, ...meta });
   };
 
-  const confirmPostMyResult = async (e: MouseEvent<HTMLButtonElement>) => {
+  const confirmPostMyResult = async (_e: MouseEvent<HTMLButtonElement>) => {
     if (!pendingShare || postedTodayState || sharing) return;
     setSharing(true);
     setShareError(null);
     try {
-      let allowRunAsUser = false;
-      try {
-        allowRunAsUser = await canRunAsUser(e.nativeEvent);
-      } catch {
-        allowRunAsUser = false;
-      }
       const cleanNote =
         shareUserNote.replace(/[\r\n]+/g, ' ').trim().slice(0, 140) || undefined;
       const res = await apiClient.shareResult({
         ...pendingShare.payload,
         userNote: cleanNote,
-        allowRunAsUser,
+        allowRunAsUser: false,
       });
-      if (res.ok && res.postedAs === 'USER') {
-        setSharedComment(res.commentText);
-        setClipboardFallbackText(null);
+      if (res.alreadyShared) {
         setPostedTodayState(true);
         onResultPostedToday?.();
         setPendingShare(null);
-        showToast({
-          appearance: 'success',
-          text:
-            res.targetType === 'top-level'
-              ? 'Posted your comment on today’s post!'
-              : 'Posted as a reply under the pinned results comment!',
-        });
-      } else if (res.alreadyShared) {
-        setPostedTodayState(true);
-        onResultPostedToday?.();
-        setPendingShare(null);
-        setShareError(res.error ?? 'Already posted today.');
-      } else if (res.postedAs === 'CLIPBOARD' && res.commentText) {
+        setShareError(res.error ?? 'Already saved today.');
+      } else if (res.commentText) {
         await copyTextToClipboard(res.commentText);
+        setSharedComment(res.commentText);
         setClipboardFallbackText(res.commentText);
         setPendingShare(null);
         showToast({
-          appearance: 'neutral',
-          text: 'Copied, paste it as a reply under the pinned results comment',
+          appearance: 'success',
+          text: 'Copied shareable result summary to clipboard!',
         });
       } else {
-        setShareError(res.error ?? 'Unable to post right now.');
+        setShareError(res.error ?? 'Unable to share right now.');
       }
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : 'Unable to post right now.');
+      setShareError(err instanceof Error ? err.message : 'Unable to share right now.');
     } finally {
       setSharing(false);
     }
@@ -750,12 +692,10 @@ export function ResultView({
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="font-mono text-[11px] font-extrabold uppercase tracking-wider text-accent">
-                Posting as u/{pendingShare.username}
+                Sharing as {pendingShare.username}
               </div>
               <h2 className="mt-0.5 text-base font-extrabold text-ink">
-                {shareUserNote.trim()
-                  ? 'Top-level comment (with your message)'
-                  : 'Reply under pinned results comment'}
+                Shareable Run Summary
               </h2>
             </div>
             <button
@@ -821,7 +761,7 @@ export function ResultView({
   ) : null;
 
   if (result.kind === 'solo') {
-    const { data, challengeName, mode, dayKey, postNumber, viewer, subredditName } = result;
+    const { data, challengeName, mode, dayKey, postNumber, viewer } = result;
     const isDailySolo = mode === 'solo-daily';
     const canPostDailyResult =
       isDailySolo && data.passed && !data.unverified && data.canShare;
@@ -855,7 +795,7 @@ export function ResultView({
       return {
         variant: 'solo',
         username: data.profile?.username ?? viewer?.username ?? 'You',
-        snoovatarUrl: data.profile?.snoovatarUrl ?? viewer?.snoovatarUrl ?? null,
+        avatarUrl: data.profile?.avatarUrl ?? viewer?.avatarUrl ?? null,
         countryCode: data.profile?.countryCode ?? viewer?.countryCode,
         challengeName,
         timeMs: data.timeMs,
@@ -868,7 +808,6 @@ export function ResultView({
         letterAvgMs: Object.keys(avgMap).length > 0 ? avgMap : undefined,
         slowestKey: soloHeatmap[0] ? { letter: soloHeatmap[0].letter, ms: soloHeatmap[0].gapMs } : undefined,
         postNumber,
-        subredditName,
         theme,
       };
     };
@@ -888,7 +827,6 @@ export function ResultView({
         data.timeMs !== null ? ` ${formatMs(data.timeMs)}` : ''
       }${data.rank ? ` · #${data.rank}` : ''}`,
       postUrl: todayPostUrl,
-      subredditName,
       richCardParams: buildSoloRichCardParams(),
     };
 
@@ -1049,12 +987,6 @@ export function ResultView({
               <ResultImageActions spec={soloImageSpec} />
             </div>
 
-            {isDailySolo && (
-              <TomorrowChallengePromptCard onOpen={() => setSuggestOpen(true)} />
-            )}
-
-            <SuggestChallengeModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
-
             {cardCopyMsg && (
               <div className="rounded-xl bg-accent/12 px-3 py-2 text-xs font-semibold text-accent">
                 {cardCopyMsg}
@@ -1065,7 +997,7 @@ export function ResultView({
               <div className="rounded-xl bg-win/12 px-3 py-2 text-xs font-semibold text-win">
                 <span className="inline-flex items-center gap-1">
                   <Check className="h-3.5 w-3.5" />
-                  {sharedComment ? `Posted: ${sharedComment}` : 'Already shared on today’s post'}
+                  {sharedComment ? `Shared: ${sharedComment}` : 'Already shared today'}
                 </span>
               </div>
             )}
@@ -1075,7 +1007,7 @@ export function ResultView({
                 data-testid="clipboard-fallback-box"
               >
                 <div className="font-bold text-accent">
-                  Copied, paste it as a reply under the pinned results comment
+                  Copied result summary to clipboard!
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
                   {clipboardFallbackText}
@@ -1169,7 +1101,7 @@ export function ResultView({
   }
 
   if (result.kind === 'cup') {
-    const { response, viewer, postNumber, subredditName, bestSplitMs, avgAccuracyPct } = result;
+    const { response, viewer, postNumber, bestSplitMs, avgAccuracyPct } = result;
     const cm = response.match;
     const opp = cm.p1?.userId === viewer.userId ? cm.p2 : cm.p1;
     const myScore = cm.scores[viewer.userId] ?? 0;
@@ -1178,7 +1110,7 @@ export function ResultView({
     const buildCupRichCardParams = (): ShareCardParams => ({
       variant: response.isChampion ? 'cup' : 'match',
       username: viewer.username,
-      snoovatarUrl: viewer.snoovatarUrl,
+      avatarUrl: viewer.avatarUrl,
       countryCode: viewer.countryCode,
       challengeName: response.isChampion
         ? 'Daily Cup Champion'
@@ -1194,13 +1126,12 @@ export function ResultView({
         !response.isChampion && opp
           ? {
               username: opp.username,
-              snoovatarUrl: opp.snoovatarUrl,
+              avatarUrl: opp.avatarUrl,
               countryCode: opp.countryCode,
               isBot: opp.isBot,
             }
           : undefined,
       postNumber,
-      subredditName,
       theme,
     });
 
@@ -1220,7 +1151,6 @@ export function ResultView({
         response.isChampion ? '🏆 Daily Cup Champion' : `${cm.roundLabel} · Daily Cup`
       }${bestSplitMs > 0 ? ` (${formatMs(bestSplitMs)})` : ''}`,
       postUrl: todayPostUrl,
-      subredditName,
       richCardParams: buildCupRichCardParams(),
     };
 
@@ -1341,19 +1271,15 @@ export function ResultView({
                 data-testid="clipboard-fallback-box"
               >
                 <div className="font-bold text-accent">
-                  Copied, paste it as a reply under the pinned results comment
+                  Copied result summary to clipboard!
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
                   {clipboardFallbackText}
                 </pre>
               </div>
             )}
-
-            <TomorrowChallengePromptCard onOpen={() => setSuggestOpen(true)} />
           </div>
         </div>
-
-        <SuggestChallengeModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
 
         {postPreviewModal}
 
@@ -1371,7 +1297,7 @@ export function ResultView({
   }
 
   if (result.kind === 'twist') {
-    const { data, dayKey, postNumber, subredditName, viewer } = result;
+    const { data, dayKey, postNumber, viewer } = result;
     const bossLine = data.beatBoss ? data.boss.playerWinLine : data.boss.playerLoseLine;
     const challengeLabel = `${data.twist.name} Twist`;
     const activeProfile = viewer ?? data.profile;
@@ -1379,7 +1305,7 @@ export function ResultView({
     const buildTwistRichCardParams = (): ShareCardParams => ({
       variant: 'twist',
       username: activeProfile.username,
-      snoovatarUrl: activeProfile.snoovatarUrl,
+      avatarUrl: activeProfile.avatarUrl,
       countryCode: activeProfile.countryCode,
       challengeName: challengeLabel,
       timeMs: data.timeMs,
@@ -1390,7 +1316,6 @@ export function ResultView({
       bossName: data.boss.name,
       beatBoss: data.beatBoss,
       postNumber,
-      subredditName,
       theme,
     });
 
@@ -1420,7 +1345,6 @@ export function ResultView({
         data.completed && data.timeMs !== null ? ` ${formatMs(data.timeMs)}` : ''
       }${data.beatBoss ? ` · Beat ${data.boss.name}` : ''}`,
       postUrl: todayPostUrl,
-      subredditName,
       richCardParams: buildTwistRichCardParams(),
     };
 
@@ -1590,7 +1514,7 @@ export function ResultView({
                 data-testid="clipboard-fallback-box"
               >
                 <div className="font-bold text-accent">
-                  Copied, paste it as a reply under the pinned results comment
+                  Copied result summary to clipboard!
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
                   {clipboardFallbackText}
@@ -1598,12 +1522,8 @@ export function ResultView({
               </div>
             )}
             {shareError && <div className="text-xs font-semibold text-danger">{shareError}</div>}
-
-            <TomorrowChallengePromptCard onOpen={() => setSuggestOpen(true)} />
           </div>
         </div>
-
-        <SuggestChallengeModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
 
         {postPreviewModal}
 
@@ -1621,7 +1541,7 @@ export function ResultView({
   }
 
   if (result.kind === 'troll') {
-    const { data, trollSession, dayKey, postNumber, viewer, subredditName } = result;
+    const { data, trollSession, dayKey, postNumber, viewer } = result;
     const activeProfile = viewer ?? data.profile;
     const trollImageSpec = {
       resultKey: `troll:${dayKey}:${data.timeMs ?? data.reachedIndex}:${data.beatGremlin ? 1 : 0}`,
@@ -1643,11 +1563,10 @@ export function ResultView({
         data.completed && data.timeMs !== null ? ` ${formatMs(data.timeMs)}` : ''
       }${data.beatGremlin ? ' · GREMLIN SLAYER 👹' : ''}`,
       postUrl: todayPostUrl,
-      subredditName,
       richCardParams: {
         variant: 'twist' as const,
         username: activeProfile.username,
-        snoovatarUrl: activeProfile.snoovatarUrl,
+        avatarUrl: activeProfile.avatarUrl,
         countryCode: activeProfile.countryCode,
         challengeName: 'Daily Troll · The Gremlin',
         timeMs: data.timeMs,
@@ -1658,7 +1577,6 @@ export function ResultView({
         bossName: 'The Gremlin',
         beatBoss: data.beatGremlin,
         postNumber,
-        subredditName,
         theme,
       },
     };
@@ -1828,7 +1746,7 @@ export function ResultView({
             {clipboardFallbackText && (
               <div className="subtile space-y-1.5 rounded-xl p-2.5 text-left text-xs">
                 <div className="font-bold text-accent">
-                  Copied, paste it as a reply under the pinned results comment
+                  Copied result summary to clipboard!
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
                   {clipboardFallbackText}
@@ -1859,7 +1777,7 @@ export function ResultView({
     const beatHostFasterLabel =
       beatHostFasterMs !== null ? formatChallengeGapSeconds(beatHostFasterMs) : null;
     const beatHostLine = beatHostFasterLabel
-      ? `I beat u/${customSession.hostUsername}'s challenge by ${beatHostFasterLabel}`
+      ? `I beat ${customSession.hostUsername}'s challenge by ${beatHostFasterLabel}`
       : null;
 
     const customImageSpec = {
@@ -1876,7 +1794,7 @@ export function ResultView({
           : 'TIME UP',
       subheadline: data.isHostSetup
         ? data.passed
-          ? `Host time locked by u/${customSession.hostUsername}`
+          ? `Host time locked by ${customSession.hostUsername}`
           : 'Attempt incomplete'
         : data.isHostReplay
           ? data.hostReclaimedCrown
@@ -1887,7 +1805,7 @@ export function ResultView({
           : beatHostLine
             ? beatHostLine
             : data.beatHost
-              ? `Beat u/${customSession.hostUsername}`
+              ? `Beat ${customSession.hostUsername}`
               : `Target: ${hostTime !== null ? formatMs(hostTime) : '—'}`,
       stats: [
         {
@@ -1983,7 +1901,7 @@ export function ResultView({
                     ? data.hostReclaimedCrown
                       ? `New host best locked at ${data.timeMs !== null ? formatMs(data.timeMs) : '—'}`
                       : data.view.hostBeatenByUsername && data.view.hostBeatenByTimeMs !== null
-                        ? `Leader to beat: u/${data.view.hostBeatenByUsername} (${formatMs(data.view.hostBeatenByTimeMs)})`
+                        ? `Leader to beat: ${data.view.hostBeatenByUsername} (${formatMs(data.view.hostBeatenByTimeMs)})`
                         : 'Your best host time stays #1.'
                     : data.beatHost
                       ? `${formatMs(data.timeMs ?? 0)} vs ${
@@ -2035,8 +1953,8 @@ export function ResultView({
         result.mode === 'record'
           ? `Room ${result.code}`
           : result.won
-            ? `Beat u/${result.friendName}`
-            : `vs u/${result.friendName}`,
+            ? `Beat ${result.friendName}`
+            : `vs ${result.friendName}`,
       stats: [
         {
           label: 'Your Time',
@@ -2066,13 +1984,13 @@ export function ResultView({
               <div className="text-xs font-semibold text-ink-2">
                 {result.mode === 'record'
                   ? result.completed
-                    ? `Saved on Room ${result.code}! Share the room link so u/${result.friendName === 'Friend' ? 'your friend' : result.friendName} can race it anytime.`
+                    ? `Saved on Room ${result.code}! Share the room link so ${result.friendName === 'Friend' ? 'your friend' : result.friendName} can race it anytime.`
                     : 'Finish A–Z within 30s to save your ghost for your friend.'
                   : result.won
-                    ? `You beat u/${result.friendName}'s ghost (${
+                    ? `You beat ${result.friendName}'s ghost (${
                         result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
                       })!`
-                    : `u/${result.friendName}'s ghost ran ${
+                    : `${result.friendName}'s ghost ran ${
                         result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
                       }.`}
               </div>
@@ -2152,7 +2070,7 @@ export function ResultView({
     return {
       variant: 'match',
       username: selfPlayer.username,
-      snoovatarUrl: selfPlayer.snoovatarUrl,
+      avatarUrl: selfPlayer.avatarUrl,
       countryCode: selfPlayer.countryCode,
       challengeName:
         match.mode === 'ranked'
@@ -2168,7 +2086,7 @@ export function ResultView({
       oppScore,
       opponent: {
         username: oppPlayer.username,
-        snoovatarUrl: oppPlayer.snoovatarUrl,
+        avatarUrl: oppPlayer.avatarUrl,
         countryCode: oppPlayer.countryCode,
         isBot: oppPlayer.isBot,
       },
@@ -2180,7 +2098,6 @@ export function ResultView({
       letterAvgMs: Object.keys(avgMap).length > 0 ? avgMap : undefined,
       slowestKey: matchHeatmap[0] ? { letter: matchHeatmap[0].letter, ms: matchHeatmap[0].gapMs } : undefined,
       postNumber,
-      subredditName: result.subredditName,
       theme,
     };
   };
@@ -2190,7 +2107,7 @@ export function ResultView({
     resultKey: `match:${match.dayKey}:${match.matchId}:${selfScore}-${oppScore}`,
     badge: matchRichCardParams.challengeName,
     headline: won ? `VICTORY ${selfScore}–${oppScore}` : `FINAL ${selfScore}–${oppScore}`,
-    subheadline: `vs u/${oppPlayer.username}${
+    subheadline: `vs ${oppPlayer.username}${
       matchRichCardParams.timeMs ? ` · Best ${formatMs(matchRichCardParams.timeMs)}` : ''
     }`,
     stats: [
@@ -2203,11 +2120,10 @@ export function ResultView({
         : []),
       ...(dailyMeta?.rank ? [{ label: 'Rank', value: `#${dailyMeta.rank}` }] : []),
     ],
-    shareText: `AtoZ Day ${postNumber} · ${matchRichCardParams.challengeName} ${selfScore}–${oppScore} vs u/${oppPlayer.username}${
+    shareText: `AtoZ Day ${postNumber} · ${matchRichCardParams.challengeName} ${selfScore}–${oppScore} vs ${oppPlayer.username}${
       matchRichCardParams.timeMs ? ` (${formatMs(matchRichCardParams.timeMs)})` : ''
     }`,
     postUrl: todayPostUrl,
-    subredditName: result.subredditName,
     richCardParams: matchRichCardParams,
   };
 
@@ -2316,7 +2232,7 @@ export function ResultView({
                 )}
                 <AvatarBadge
                   username={selfPlayer.username}
-                  snoovatarUrl={selfPlayer.snoovatarUrl}
+                  avatarUrl={selfPlayer.avatarUrl}
                   size="sm"
                 />
               </div>
@@ -2329,7 +2245,7 @@ export function ResultView({
                 )}
                 <AvatarBadge
                   username={oppPlayer.username}
-                  snoovatarUrl={oppPlayer.snoovatarUrl}
+                  avatarUrl={oppPlayer.avatarUrl}
                   isBot={oppPlayer.isBot}
                   size="sm"
                 />
@@ -2547,10 +2463,6 @@ export function ResultView({
             <ResultImageActions spec={matchImageSpec} />
           </div>
 
-          {isDailyMatch && <TomorrowChallengePromptCard onOpen={() => setSuggestOpen(true)} />}
-
-          <SuggestChallengeModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
-
           {cardCopyMsg && (
             <div className="rounded-xl bg-accent/12 px-3 py-2 text-xs font-semibold text-accent">
               {cardCopyMsg}
@@ -2563,12 +2475,9 @@ export function ResultView({
             </div>
           )}
           {clipboardFallbackText && (
-            <div
-              className="subtile space-y-1.5 rounded-xl p-2.5 text-left text-xs"
-              data-testid="clipboard-fallback-box"
-            >
+            <div className="subtile space-y-1.5 rounded-xl p-2.5 text-left text-xs">
               <div className="font-bold text-accent">
-                Copied, paste it as a reply under the pinned results comment
+                Copied result summary to clipboard!
               </div>
               <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
                 {clipboardFallbackText}

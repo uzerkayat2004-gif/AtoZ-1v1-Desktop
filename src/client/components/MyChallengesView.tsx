@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { canRunAsUser, showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import {
   ArrowLeft,
   Check,
@@ -50,7 +50,6 @@ type MyChallengesViewProps = {
   createError: string | null;
   joiningCodeLoading?: boolean | undefined;
   refreshSeq?: number | undefined;
-  subredditName?: string | null | undefined;
   todayPostUrl?: string | null | undefined;
   musicEnabled?: boolean | undefined;
   onToggleMusic?: (() => void) | undefined;
@@ -79,7 +78,6 @@ function formatShortDate(ms: number): string {
 
 function buildItemSharePayload(
   item: MyChallengeSummary,
-  subredditName: string | null | undefined,
   todayPostUrl: string | null | undefined
 ) {
   return buildCustomChallengeSharePayload({
@@ -88,20 +86,17 @@ function buildItemSharePayload(
     hostUsername: item.hostUsername,
     hostTimeMs: item.hostTimeMs,
     timeLeftLabel: item.timeLeftLabel,
-    postId: item.postId,
     postUrl: item.postUrl,
     joinCode: item.joinCode,
     mainPostUrl: todayPostUrl,
-    subredditName,
   });
 }
 
 async function shareChallengeSummary(
   item: MyChallengeSummary,
-  subredditName: string | null | undefined,
   todayPostUrl: string | null | undefined
 ): Promise<void> {
-  const payload = buildItemSharePayload(item, subredditName, todayPostUrl);
+  const payload = buildItemSharePayload(item, todayPostUrl);
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     try {
@@ -119,9 +114,7 @@ async function shareChallengeSummary(
   await copyTextToClipboard(payload.fullShareText);
   showToast({
     appearance: 'success',
-    text: payload.isPostPermalink
-      ? 'Challenge Reddit link copied!'
-      : `Copied invite + join code ${item.joinCode}!`,
+    text: `Copied invite + join code ${item.joinCode}!`,
   });
 }
 
@@ -132,7 +125,6 @@ export function MyChallengesView({
   createError,
   joiningCodeLoading = false,
   refreshSeq = 0,
-  subredditName,
   todayPostUrl,
   musicEnabled = false,
   onToggleMusic,
@@ -215,26 +207,16 @@ export function MyChallengesView({
 
   const ensureItemHasPost = async (
     item: MyChallengeSummary,
-    nativeEvent?: globalThis.MouseEvent
+    _nativeEvent?: globalThis.MouseEvent
   ): Promise<MyChallengeSummary> => {
-    if (item.postId && item.postUrl) return item;
+    if (item.postUrl) return item;
     if (!item.viewerIsHost) return item;
     try {
-      let allowRunAsUser = true;
-      if (nativeEvent) {
-        try {
-          allowRunAsUser = await canRunAsUser(nativeEvent);
-        } catch {
-          allowRunAsUser = false;
-        }
-      } else {
-        allowRunAsUser = false;
-      }
       const res = await apiClient.publishCustomChallengePost({
         challengeId: item.challengeId,
-        allowRunAsUser,
+        allowRunAsUser: false,
       });
-      if (res.postId && res.postUrl) {
+      if (res.postUrl) {
         const updated: MyChallengeSummary = {
           ...item,
           postId: res.postId,
@@ -263,14 +245,12 @@ export function MyChallengesView({
     e: ReactMouseEvent<HTMLButtonElement>
   ) => {
     const resolvedItem = await ensureItemHasPost(item, e.nativeEvent);
-    const payload = buildItemSharePayload(resolvedItem, subredditName, todayPostUrl);
+    const payload = buildItemSharePayload(resolvedItem, todayPostUrl);
     await copyTextToClipboard(payload.copyLink);
     setCopiedId(item.challengeId);
     showToast({
       appearance: 'success',
-      text: payload.isPostPermalink
-        ? 'Challenge Reddit link copied!'
-        : `Copied invite + join code ${resolvedItem.joinCode}!`,
+      text: `Copied invite + join code ${resolvedItem.joinCode}!`,
     });
     window.setTimeout(() => {
       setCopiedId((prev) => (prev === item.challengeId ? null : prev));
@@ -282,7 +262,7 @@ export function MyChallengesView({
     e: ReactMouseEvent<HTMLButtonElement>
   ) => {
     const resolvedItem = await ensureItemHasPost(item, e.nativeEvent);
-    await shareChallengeSummary(resolvedItem, subredditName, todayPostUrl);
+    await shareChallengeSummary(resolvedItem, todayPostUrl);
   };
 
   const handleCloseChallenge = async (challengeId: string) => {
@@ -684,7 +664,7 @@ export function MyChallengesView({
           <div className="space-y-1">
             <div className="text-sm font-extrabold text-ink">No challenges yet</div>
             <p className="text-xs text-ink-2">
-              Log in to Reddit to view challenges you made or joined, or to create a new one.
+              Sign in or create a local challenge to view runs you made or joined.
             </p>
           </div>
           {onRequireLogin && (
@@ -732,9 +712,9 @@ export function MyChallengesView({
             </div>
             <p className="text-xs text-ink-2">
               {tab === 'active'
-                ? 'Create a custom challenge with any rule and share the Reddit link or join code.'
+                ? 'Create a custom challenge with any rule and share the invite link or join code.'
                 : tab === 'joined'
-                  ? 'Join a challenge from a Reddit post or enter a 6-letter code above.'
+                  ? 'Join a challenge with an invite link or enter a 6-letter code above.'
                   : 'Ended or closed challenges stay here with final standings for 30 days.'}
             </p>
           </div>
@@ -831,7 +811,7 @@ export function MyChallengesView({
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-ink-2">
                       <span>{item.ruleLabel}</span>
-                      {!item.viewerIsHost && <span>Host u/{item.hostUsername}</span>}
+                      {!item.viewerIsHost && <span>Host {item.hostUsername}</span>}
                       <span className="inline-flex items-center gap-1">
                         <Users className="h-3 w-3 text-ink-3" />
                         {item.slotsLabel}
@@ -851,7 +831,7 @@ export function MyChallengesView({
                       <Crown className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                       <span className="truncate">
                         {item.leaderUsername && item.leaderTimeMs !== null
-                          ? `Leader: u/${item.leaderUsername}`
+                          ? `Leader: ${item.leaderUsername}`
                           : 'Waiting for first run'}
                       </span>
                     </span>
@@ -888,7 +868,7 @@ export function MyChallengesView({
                         <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                         <span className="truncate">
                           {item.winnerUsername && item.winnerTimeMs !== null
-                            ? `Winner: u/${item.winnerUsername} (${formatMs(item.winnerTimeMs)})`
+                            ? `Winner: ${item.winnerUsername} (${formatMs(item.winnerTimeMs)})`
                             : 'No completed runs'}
                         </span>
                       </span>
@@ -905,7 +885,7 @@ export function MyChallengesView({
                             key={`${item.challengeId}-top-${row.rank}`}
                             className="rounded-lg bg-black/5 px-2 py-0.5 font-mono text-[10px] dark:bg-white/8"
                           >
-                            #{row.rank} u/{row.username}{' '}
+                            #{row.rank} {row.username}{' '}
                             {row.bestTimeMs !== null ? formatMs(row.bestTimeMs) : 'DNF'}
                           </span>
                         ))}

@@ -584,7 +584,7 @@ export function createCupBotParticipant(dayKey: string, slotIndex: number, seed:
   return {
     userId: `cupbot-${dayKey}-${slotIndex + 1}`,
     username: `Bot ${nameSuffix}`,
-    snoovatarUrl: null,
+    avatarUrl: null,
     rating: 1000 + ((slotIndex * 45) % 400),
     seed,
     isBot: true,
@@ -1260,7 +1260,7 @@ export function getViewerCupSummaryLine(
     if (elimMatch) {
       const opp = elimMatch.p1?.userId === viewerId ? elimMatch.p2 : elimMatch.p1;
       const stageLabel = STAGE_DEPTH[elimMatch.roundKind]?.label ?? elimMatch.roundLabel;
-      const oppLabel = opp ? (opp.isBot ? opp.username : `u/${opp.username}`) : 'opponent';
+      const oppLabel = opp ? opp.username : 'opponent';
       return `You: out in ${stageLabel} vs ${oppLabel}`;
     }
     return 'You: eliminated today';

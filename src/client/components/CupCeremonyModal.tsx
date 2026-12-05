@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Award, Check, Crown, Home, Medal, MessageSquare, SkipForward, Trophy, X } from 'lucide-react';
-import { canRunAsUser, showToast } from '@devvit/web/client';
+import { showToast } from '../utils/toast';
 import { formatLocalTimeWithZone, getNextUtcResetMs } from '../../shared/calendar';
 import type { CupCeremonyOutcome } from '../../shared/cup';
 import type { AudioProfile, PlayerProfile } from '../../shared/types';
@@ -19,7 +19,6 @@ type CupCeremonyModalProps = {
   profile: PlayerProfile | null;
   audioProfile: AudioProfile;
   todayPostUrl?: string | null | undefined;
-  subredditName?: string | null | undefined;
   onClose: () => void;
   onHome?: (() => void) | undefined;
 };
@@ -33,7 +32,6 @@ export function CupCeremonyModal({
   profile,
   audioProfile,
   todayPostUrl,
-  subredditName,
   onClose,
   onHome,
 }: CupCeremonyModalProps) {
@@ -50,16 +48,16 @@ export function CupCeremonyModal({
     if (outcome.kind === 'winner') {
       soundEngine.playCrowdCheer(audioProfile);
       void soundEngine.playVoiceLine('cup_ceremony_winner', {
-        captionOverride: `u/${profile.username}, you won today's Daily Cup! The trophy is yours!`,
+        captionOverride: `${profile.username}, you won today's Daily Cup! The trophy is yours!`,
         skippable: true,
       });
     } else {
       const medalLine =
         outcome.kind === 'runner-up'
-          ? `So close, u/${profile.username}! Silver medal in the Grand Final — run it back tomorrow!`
+          ? `So close, ${profile.username}! Silver medal in the Grand Final — run it back tomorrow!`
           : outcome.kind === 'third'
             ? `Podium finish! Bronze medal in the Semifinals — tomorrow's Cup is yours to take.`
-            : `Tough break in ${outcome.stageLabel}, u/${profile.username}! Come back tomorrow for a fresh Cup.`;
+            : `Tough break in ${outcome.stageLabel}, ${profile.username}! Come back tomorrow for a fresh Cup.`;
       void soundEngine.playVoiceLine('cup_ceremony_close', {
         captionOverride: medalLine,
         skippable: true,
@@ -77,36 +75,25 @@ export function CupCeremonyModal({
   const isWinner = outcome.kind === 'winner';
   const nextCupLocal = formatLocalTimeWithZone(getNextUtcResetMs());
 
-  const handleShareWin = async (e: MouseEvent<HTMLButtonElement>) => {
+  const handleShareWin = async (_e: MouseEvent<HTMLButtonElement>) => {
     setSharing(true);
     try {
-      let allowUser = false;
-      try {
-        allowUser = await canRunAsUser(e.nativeEvent);
-      } catch {
-        allowUser = false;
-      }
       const res = await apiClient.shareResult({
         challengeKind: 'cup-daily',
         dayKey,
         challengeName: 'Daily Cup Champion',
         rank: 1,
         timeMs: outcome.finalTimeMs ?? null,
-        allowRunAsUser: allowUser,
       });
-      if (res.postedAs === 'USER') {
-        setSharedDone(true);
-        showToast('Shared your Cup win under the pinned results comment!');
-      } else {
-        setFallbackText(res.commentText);
-        await copyTextToClipboard(res.commentText).catch(() => undefined);
-        showToast('Copied, paste it as a reply under the pinned results comment');
-      }
+      setFallbackText(res.commentText);
+      await copyTextToClipboard(res.commentText).catch(() => undefined);
+      setSharedDone(true);
+      showToast('Copied Cup result summary to clipboard!');
     } catch {
       const fallback = `🏆 Won today's AtoZ Daily Cup (${dayKey})!`;
       setFallbackText(fallback);
       await copyTextToClipboard(fallback).catch(() => undefined);
-      showToast('Copied, paste it as a reply under the pinned results comment');
+      showToast('Copied Cup result summary to clipboard!');
     } finally {
       setSharing(false);
     }
@@ -207,10 +194,10 @@ export function CupCeremonyModal({
             <div className="flex items-center justify-center gap-2">
               <AvatarCircle
                 username={profile.username}
-                snoovatarUrl={profile.snoovatarUrl}
+                avatarUrl={profile.avatarUrl}
                 size="md"
               />
-              <span className="text-lg font-extrabold text-ink">u/{profile.username}</span>
+              <span className="text-lg font-extrabold text-ink">{profile.username}</span>
             </div>
 
             <h2 className="text-xl font-extrabold tracking-tight text-ink sm:text-2xl">
@@ -284,8 +271,8 @@ export function CupCeremonyModal({
                       ? '#3 · Bronze'
                       : outcome.stageLabel,
                 subheadline: isWinner
-                  ? `u/${profile.username} won the Daily Cup!`
-                  : `u/${profile.username} · Daily Cup`,
+                  ? `${profile.username} won the Daily Cup!`
+                  : `${profile.username} · Daily Cup`,
                 stats: [
                   { label: 'Placement', value: outcome.kind.toUpperCase() },
                   ...(outcome.finalTimeMs
@@ -297,11 +284,10 @@ export function CupCeremonyModal({
                   ? `🏆 Won today's AtoZ Daily Cup (${dayKey})!`
                   : `Finished ${outcome.stageLabel} in today's AtoZ Daily Cup (${dayKey})!`,
                 postUrl: todayPostUrl,
-                subredditName,
                 richCardParams: {
                   variant: 'cup',
                   username: profile.username,
-                  snoovatarUrl: profile.snoovatarUrl,
+                  avatarUrl: profile.avatarUrl,
                   countryCode: profile.countryCode,
                   challengeName: isWinner ? 'Daily Cup Champion' : outcome.stageLabel,
                   timeMs: outcome.finalTimeMs ?? null,

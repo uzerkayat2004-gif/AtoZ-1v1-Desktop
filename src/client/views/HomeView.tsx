@@ -380,12 +380,12 @@ export function HomeView({
                 <div className="flex min-w-0 items-center gap-2">
                   <AvatarCircle
                     username={profile.username}
-                    snoovatarUrl={profile.snoovatarUrl}
+                    avatarUrl={profile.avatarUrl}
                     size="sm"
                   />
                   <CountryFlag code={playerCountry.code} size="inline" />
                   <span className="min-w-0 flex-1 truncate text-xs font-extrabold text-ink">
-                    u/{profile.username}
+                    {profile.username}
                   </span>
                 </div>
 
@@ -659,7 +659,7 @@ export function HomeView({
                               <div className="relative shrink-0">
                                 <AvatarCircle
                                   username={first.username}
-                                  snoovatarUrl={first.snoovatarUrl}
+                                  avatarUrl={first.avatarUrl}
                                   isBot={Boolean(first.isBot)}
                                   size="md"
                                 />
@@ -677,7 +677,7 @@ export function HomeView({
                                   </span>
                                   {!first.isBot && <CountryFlag code={first.countryCode} size="inline" />}
                                   <span className="min-w-0 flex-1 break-words text-[11px] font-extrabold leading-tight text-ink sm:text-xs">
-                                    {first.isBot ? first.username : `u/${first.username}`}
+                                    {first.username}
                                   </span>
                                   {first.isBot && (
                                     <span className="shrink-0 rounded bg-black/10 px-1 py-0.5 font-mono text-[9px] font-extrabold uppercase text-ink-2 dark:bg-white/15">
@@ -708,13 +708,13 @@ export function HomeView({
                                       </span>
                                       <AvatarCircle
                                         username={row.username}
-                                        snoovatarUrl={row.snoovatarUrl}
+                                        avatarUrl={row.avatarUrl}
                                         isBot={Boolean(row.isBot)}
                                         size="xs"
                                       />
                                       {!row.isBot && <CountryFlag code={row.countryCode} size="inline" />}
                                       <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-tight text-ink">
-                                        {row.isBot ? row.username : `u/${row.username}`}
+                                        {row.username}
                                       </span>
                                       {row.isBot && (
                                         <span className="shrink-0 rounded bg-black/10 px-1 py-0.5 font-mono text-[9px] font-extrabold uppercase text-ink-2 dark:bg-white/15">
@@ -786,7 +786,7 @@ export function HomeView({
 
                   {daily.communityAuthorUsername && (
                     <div className="inline-flex w-fit items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-amber-700 dark:text-amber-300">
-                      💡 Today&apos;s challenge by u/{daily.communityAuthorUsername}
+                      💡 Today&apos;s challenge by {daily.communityAuthorUsername}
                     </div>
                   )}
 
@@ -1078,7 +1078,7 @@ export function HomeView({
                                     >
                                       <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-tight text-ink sm:text-xs">
                                         #{idx + 1}{' '}
-                                        {row.isBot ? `${row.username} [BOT]` : `u/${row.username}`}
+                                        {row.isBot ? `${row.username} [BOT]` : row.username}
                                       </span>
                                       <span className="shrink-0 font-mono text-[11px] font-extrabold text-ink-2">
                                         {row.displayValue}
@@ -1229,7 +1229,7 @@ export function HomeView({
                             {cupDecided && cupBotsWon
                               ? "Bots won today's Cup, beat them tomorrow."
                               : cupDecided
-                                ? `u/${cupSummary.champion?.username ?? 'Champion'} won today's Cup — Grand Final replay ready.`
+                                ? `${cupSummary.champion?.username ?? 'Champion'} won today's Cup — Grand Final replay ready.`
                                 : cup?.viewerEliminated
                                   ? "You're out — watch the rest of the bracket."
                                   : `Async 1v1 tournament · Window closes in ${formatRemainingTimeShort(cupSummary.windowEndAt - nowMs)}.`}
@@ -1391,7 +1391,7 @@ export function HomeView({
                   <div className="relative">
                     <AvatarCircle
                       username={profile?.username ?? 'Player'}
-                      snoovatarUrl={profile?.snoovatarUrl}
+                      avatarUrl={profile?.avatarUrl}
                       size="lg"
                     />
                     <span
@@ -1402,7 +1402,7 @@ export function HomeView({
                     </span>
                   </div>
                   <div className="mt-3 text-base font-extrabold text-ink">
-                    u/{profile?.username ?? 'Guest'}
+                    {profile?.username ?? 'Player'}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
                     {placed ? (
@@ -1778,7 +1778,6 @@ export function HomeView({
             profile={profile}
             loggedIn={loggedIn}
             postNumber={daily.postNumber}
-            subredditName={init.subredditName}
             todayPostUrl={init.todayPostUrl}
             theme={theme}
             onRefresh={onRefreshCup}
@@ -1811,7 +1810,6 @@ export function HomeView({
               rankedStanding={rankedStanding}
               soloStatus={soloStatus}
               postNumber={daily.postNumber}
-              subredditName={init.subredditName}
               todayPostUrl={init.todayPostUrl}
               theme={theme}
               onOpenCountryPicker={onOpenCountryPicker}

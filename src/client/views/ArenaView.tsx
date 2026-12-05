@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { connectRealtime } from '@devvit/web/client';
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,7 +19,7 @@ import {
   type CountdownSchedule,
 } from '../../shared/audioScheduler';
 import { generatePresetBotSchedule } from '../../shared/bots';
-import { LIVE_MATCH_CONFIG, MATCH_EMOTES, getMatchRealtimeChannel } from '../../shared/config';
+import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../shared/config';
 import { computeGhostCursorAtElapsed } from '../../shared/ghosts';
 import { isKeyGuideAllowed, QWERTY_ROWS } from '../../shared/qwertyLayout';
 import {
@@ -69,7 +68,6 @@ import type {
   MatchState,
   PlayerProfile,
   RaceStartResponse,
-  RealtimeMatchEvent,
   SequenceMode,
   SeriesFormat,
   SoloDailyKind,
@@ -1160,6 +1158,13 @@ function ArenaRoundRunner({
             timedOut,
           });
           setLiveMatch(res.match);
+          const opp = res.match.players.find((p) => p.userId !== viewerUserId);
+          if (opp && !opp.isBot) {
+            const oppProgress = res.match.lastProgressIndex?.[opp.userId];
+            if (typeof oppProgress === 'number') {
+              setRealtimeRivalCursor(oppProgress);
+            }
+          }
           if (res.match.status === 'finished') {
             handleTerminalLiveMatch(res.match, 'finished');
           } else if (res.match.status === 'cancelled') {
@@ -1179,7 +1184,7 @@ function ArenaRoundRunner({
       pendingRetryRef.current = exec;
       await exec();
     },
-    [handleTerminalLiveMatch, liveMatch, session.kind, setLiveMatch]
+    [handleTerminalLiveMatch, liveMatch, session.kind, setLiveMatch, viewerUserId]
   );
 
   const submitCupRoundAttempt = useCallback(
@@ -1663,7 +1668,7 @@ function ArenaRoundRunner({
     [emoteCoolingDown, liveMatch, session.kind, showEmoteBubble, viewerUserId]
   );
 
-  // Realtime + heartbeat + polling for live-match
+  // Heartbeat + polling for live-match (WebSocket real-time added in Step 5)
   useEffect(() => {
     if (session.kind !== 'live-match') return;
     const matchId = session.match.matchId;
@@ -1680,56 +1685,6 @@ function ArenaRoundRunner({
       }
     };
 
-    const conn = connectRealtime({
-      channel: getMatchRealtimeChannel(matchId),
-      onMessage: (raw) => {
-        if (!active) return;
-        const msg = raw as RealtimeMatchEvent;
-        if (!msg) return;
-
-        if (msg.type === 'progress' && msg.userId !== viewerUserId) {
-          setRealtimeRivalCursor((prev) => Math.max(prev, msg.index));
-        } else if (msg.type === 'player_ready') {
-          setLiveMatch(msg.match);
-          syncLiveStatusToTyping(msg.match);
-        } else if (msg.type === 'countdown_start') {
-          setLiveMatch(msg.match);
-          syncLiveStatusToTyping(msg.match);
-        } else if (msg.type === 'match_cancelled') {
-          setLiveMatch(msg.match);
-          handleTerminalLiveMatch(msg.match, 'cancelled');
-        } else if (msg.type === 'match_emote') {
-          if (msg.userId !== viewerUserId) {
-            showEmoteBubble(msg.userId, msg.emote);
-          }
-        } else if (msg.type === 'round_result') {
-          setWaitingOpponentBanner(null);
-          setLiveMatch(msg.match);
-          const wonR = msg.summary.winnerUserId === viewerUserId;
-          soundEngine.playRoundEnd(wonR, audioProfile);
-        } else if (msg.type === 'round_ready') {
-          setWaitingOpponentBanner(null);
-          if (msg.match) {
-            setLiveMatch(msg.match);
-            syncLiveStatusToTyping(msg.match);
-          } else {
-            void apiClient.getMatchState(matchId).then((res) => {
-              if (!active) return;
-              setLiveMatch(res.match);
-              syncLiveStatusToTyping(res.match);
-            });
-          }
-        } else if (msg.type === 'match_result' || msg.type === 'opponent_left') {
-          setLiveMatch(msg.match);
-          if (msg.match.status === 'finished') {
-            handleTerminalLiveMatch(msg.match, 'finished');
-          } else if (msg.match.status === 'cancelled') {
-            handleTerminalLiveMatch(msg.match, 'cancelled');
-          }
-        }
-      },
-    });
-
     const hbTimer = window.setInterval(() => {
       if (!active) return;
       void apiClient
@@ -1737,6 +1692,13 @@ function ArenaRoundRunner({
         .then((res) => {
           if (!active) return;
           setLiveMatch(res.match);
+          const opp = res.match.players.find((p) => p.userId !== viewerUserId);
+          if (opp && !opp.isBot) {
+            const oppProgress = res.match.lastProgressIndex?.[opp.userId];
+            if (typeof oppProgress === 'number') {
+              setRealtimeRivalCursor(oppProgress);
+            }
+          }
           syncLiveStatusToTyping(res.match);
           if (res.match.status === 'finished') {
             handleTerminalLiveMatch(res.match, 'finished');
@@ -1750,14 +1712,11 @@ function ArenaRoundRunner({
     return () => {
       active = false;
       window.clearInterval(hbTimer);
-      void conn.disconnect();
     };
   }, [
-    audioProfile,
     handleTerminalLiveMatch,
     session,
     setLiveMatch,
-    showEmoteBubble,
     viewerUserId,
   ]);
 
@@ -1784,6 +1743,13 @@ function ArenaRoundRunner({
         .then((res) => {
           if (!active) return;
           setLiveMatch(res.match);
+          const opp = res.match.players.find((p) => p.userId !== viewerUserId);
+          if (opp && !opp.isBot) {
+            const oppProgress = res.match.lastProgressIndex?.[opp.userId];
+            if (typeof oppProgress === 'number') {
+              setRealtimeRivalCursor(oppProgress);
+            }
+          }
           if (
             (res.match.status === 'countdown' || res.match.status === 'racing') &&
             typingRef.current.phase === 'ready'
@@ -1810,6 +1776,7 @@ function ArenaRoundRunner({
     liveMatch,
     session.kind,
     setLiveMatch,
+    viewerUserId,
     waitingOpponentBanner,
   ]);
 
@@ -1918,6 +1885,13 @@ function ArenaRoundRunner({
             .getMatchState(liveMatch.matchId)
             .then((res) => {
               setLiveMatch(res.match);
+          const opp = res.match.players.find((p) => p.userId !== viewerUserId);
+          if (opp && !opp.isBot) {
+            const oppProgress = res.match.lastProgressIndex?.[opp.userId];
+            if (typeof oppProgress === 'number') {
+              setRealtimeRivalCursor(oppProgress);
+            }
+          }
               if (
                 (res.match.status === 'countdown' || res.match.status === 'racing') &&
                 typingRef.current.phase === 'ready'
@@ -2741,11 +2715,19 @@ function ArenaRoundRunner({
       }
     };
 
+    const onPaste = (e: ClipboardEvent) => {
+      if (typingRef.current.phase !== 'finished') {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('paste', onPaste);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('paste', onPaste);
     };
   }, [
     audioProfile,
@@ -2826,7 +2808,7 @@ function ArenaRoundRunner({
         ? {
             userId: session.bot.id,
             username: session.bot.name,
-            snoovatarUrl: null,
+            avatarUrl: null,
             isBot: true,
           }
         : session.kind === 'cup-match'
@@ -2835,37 +2817,37 @@ function ArenaRoundRunner({
               username: session.cupSession.againstPacer
                 ? `Pacer (${session.cupSession.opponent.username})`
                 : session.cupSession.opponent.username,
-              snoovatarUrl: session.cupSession.againstPacer
+              avatarUrl: session.cupSession.againstPacer
                 ? null
-                : session.cupSession.opponent.snoovatarUrl,
+                : session.cupSession.opponent.avatarUrl,
               isBot: session.cupSession.againstPacer || session.cupSession.opponent.isBot,
             }
           : session.kind === 'twist'
             ? {
                 userId: session.twistSession.boss.id,
                 username: `${session.twistSession.boss.name} (${formatMs(session.twistSession.bossTargetMs)})`,
-                snoovatarUrl: null,
+                avatarUrl: null,
                 isBot: true,
               }
             : session.kind === 'troll'
               ? {
                   userId: session.trollSession.gremlinGhost.userId,
                   username: `The Gremlin (${formatMs(session.trollSession.gremlinTargetMs)})`,
-                  snoovatarUrl: null,
+                  avatarUrl: null,
                   isBot: true,
                 }
               : session.kind === 'custom-challenge' && session.customSession.hostGhost
                 ? {
                     userId: session.customSession.hostGhost.userId,
-                    username: `u/${session.customSession.hostUsername} (${formatMs(session.customSession.hostGhost.totalMs)})`,
-                    snoovatarUrl: session.customSession.hostGhost.snoovatarUrl,
+                    username: `${session.customSession.hostUsername} (${formatMs(session.customSession.hostGhost.totalMs)})`,
+                    avatarUrl: session.customSession.hostGhost.avatarUrl,
                     isBot: false,
                   }
                 : session.kind === 'friend-ghost' && session.friendGhost
                   ? {
                       userId: session.friendGhost.userId,
                       username: `${session.friendName} (${formatMs(session.friendGhost.totalMs)})`,
-                      snoovatarUrl: session.friendGhost.snoovatarUrl,
+                      avatarUrl: session.friendGhost.avatarUrl,
                       isBot: false,
                     }
                   : null;
@@ -3309,7 +3291,7 @@ function ArenaRoundRunner({
             {selfPlayer ? (
               <AvatarCircle
                 username={selfPlayer.username}
-                snoovatarUrl={selfPlayer.snoovatarUrl}
+                avatarUrl={selfPlayer.avatarUrl}
                 size="xs"
               />
             ) : null}
@@ -3335,7 +3317,7 @@ function ArenaRoundRunner({
               )}
               <AvatarBadge
                 username={oppPlayer.username}
-                snoovatarUrl={oppPlayer.snoovatarUrl}
+                avatarUrl={oppPlayer.avatarUrl}
                 isBot={oppPlayer.isBot}
                 size="xs"
               />
@@ -3374,7 +3356,7 @@ function ArenaRoundRunner({
               >
                 <AvatarCircle
                   username={ghost.username}
-                  snoovatarUrl={ghost.snoovatarUrl}
+                  avatarUrl={ghost.avatarUrl}
                   size="xs"
                 />
                 <span className="max-w-[130px] break-words font-mono text-[11px] font-bold leading-tight text-ink-2">
@@ -3560,7 +3542,7 @@ function ArenaRoundRunner({
                     ⚔️{' '}
                     {session.customSession.isHostSetup
                       ? 'Set Time to Beat'
-                      : `u/${session.customSession.hostUsername} Challenges You`}
+                      : `${session.customSession.hostUsername} Challenges You`}
                   </span>
                   <span className="text-ink-3">·</span>
                   <span>{session.customSession.ruleLabel}</span>
@@ -3571,7 +3553,7 @@ function ArenaRoundRunner({
                       className="font-mono text-xs font-extrabold text-win"
                       data-testid="custom-racing-best-label"
                     >
-                      Racing u/{session.customSession.hostUsername}’s best:{' '}
+                      Racing {session.customSession.hostUsername}’s best:{' '}
                       {formatMs(
                         session.customSession.hostGhost?.totalMs ??
                           session.customSession.hostTimeMs ??
@@ -3622,20 +3604,20 @@ function ArenaRoundRunner({
                 <div className="text-xs font-extrabold uppercase tracking-wider text-accent">
                   {session.mode === 'record'
                     ? `Record Your Ghost for Room ${session.code}`
-                    : `Race u/${session.friendName}'s Ghost`}
+                    : `Race ${session.friendName}'s Ghost`}
                 </div>
                 {session.mode === 'race' && session.friendGhost && (
                   <div
                     className="font-mono text-xs font-extrabold text-win"
                     data-testid="friend-racing-best-label"
                   >
-                    Racing u/{session.friendName}’s best: {formatMs(session.friendGhost.totalMs)}
+                    Racing {session.friendName}’s best: {formatMs(session.friendGhost.totalMs)}
                   </div>
                 )}
                 <div className="text-xs font-semibold text-ink-2">
                   {session.mode === 'record'
                     ? 'Your friend can race your stored ghost as soon as they open the invite!'
-                    : `Live match timed out — beat u/${session.friendName}'s ghost run!`}
+                    : `Beat ${session.friendName}'s ghost run!`}
                 </div>
                 {session.mode === 'race' && session.taunts?.introId && (
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">

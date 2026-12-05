@@ -13,7 +13,7 @@ let hideTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 const listeners = new Set<ToastListener>();
 
 /**
- * Lightweight in-app toast dispatcher replacing Devvit's host toast API.
+ * Lightweight in-app toast dispatcher replacing the legacy host toast API.
  */
 export function showToast(input: string | { text: string; appearance?: ToastAppearance | undefined }): void {
   const text = typeof input === 'string' ? input : input.text;

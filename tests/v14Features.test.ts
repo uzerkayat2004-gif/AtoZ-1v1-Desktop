@@ -183,7 +183,7 @@ describe('Custom Challenge rules, limits, approval, and views v0.0.14', () => {
     expect(getCustomChallengeSequence('vowel-free')).toHaveLength(21);
     expect(getCustomChallengeSequence('reverse')[0]).toBe('Z');
     expect(formatCustomChallengeTitle('uzkay2525', 'Mirror')).toBe(
-      'u/uzkay2525 challenges you: Mirror'
+      'uzkay2525 challenges you: Mirror'
     );
   });
 
@@ -196,7 +196,7 @@ describe('Custom Challenge rules, limits, approval, and views v0.0.14', () => {
       dayKey: '2026-11-30',
       hostUserId: 'u_host',
       hostUsername: 'hoster',
-      hostSnoovatarUrl: null,
+      hostAvatarUrl: null,
       hostCountryCode: 'US',
       ruleId: 'classic',
       ruleLabel: 'A–Z',
@@ -217,15 +217,15 @@ describe('Custom Challenge rules, limits, approval, and views v0.0.14', () => {
       hostGhost: null,
       hostLastActiveAt: now,
       participants: {
-        u_host: { userId: 'u_host', username: 'hoster', snoovatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now },
-        u_1: { userId: 'u_1', username: 'p1', snoovatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 1 },
-        u_2: { userId: 'u_2', username: 'p2', snoovatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 2 },
-        u_3: { userId: 'u_3', username: 'p3', snoovatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 3 },
-        u_4: { userId: 'u_4', username: 'p4', snoovatarUrl: null, countryCode: 'US', status: 'pending', requestedAt: now + 4 },
+        u_host: { userId: 'u_host', username: 'hoster', avatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now },
+        u_1: { userId: 'u_1', username: 'p1', avatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 1 },
+        u_2: { userId: 'u_2', username: 'p2', avatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 2 },
+        u_3: { userId: 'u_3', username: 'p3', avatarUrl: null, countryCode: 'US', status: 'approved', requestedAt: now + 3 },
+        u_4: { userId: 'u_4', username: 'p4', avatarUrl: null, countryCode: 'US', status: 'pending', requestedAt: now + 4 },
       },
       entries: [
-        { userId: 'u_host', username: 'hoster', snoovatarUrl: null, countryCode: 'US', bestTimeMs: 14_500, completed: true, beatHost: false, accuracyPct: 100, updatedAt: now },
-        { userId: 'u_1', username: 'p1', snoovatarUrl: null, countryCode: 'US', bestTimeMs: 12_900, completed: true, beatHost: true, accuracyPct: 100, updatedAt: now + 10 },
+        { userId: 'u_host', username: 'hoster', avatarUrl: null, countryCode: 'US', bestTimeMs: 14_500, completed: true, beatHost: false, accuracyPct: 100, updatedAt: now },
+        { userId: 'u_1', username: 'p1', avatarUrl: null, countryCode: 'US', bestTimeMs: 12_900, completed: true, beatHost: true, accuracyPct: 100, updatedAt: now + 10 },
       ],
     };
 
