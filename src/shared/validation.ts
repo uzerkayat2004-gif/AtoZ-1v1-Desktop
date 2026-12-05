@@ -1,5 +1,5 @@
 import { ANTI_CHEAT_CONFIG, GAME_CONFIG } from './config';
-import type { KeyLogEntry } from './types';
+import type { KeyLogEntry, RaceInputMode } from './types';
 
 export type KeyLogValidationInput = {
   keyLog: readonly KeyLogEntry[];
@@ -7,6 +7,8 @@ export type KeyLogValidationInput = {
   startedAtMs: number;
   serverNowMs: number;
   falseStarted: boolean;
+  clickOnly?: boolean | undefined;
+  inputMode?: RaceInputMode | undefined;
   allowIncomplete?: boolean | undefined;
   wallClockToleranceMs?: number | undefined;
   /** Optional upper wall-clock bound (ms over finalMs) to reject slow-motion / wait-and-forge attacks. */
@@ -22,6 +24,8 @@ export type KeyLogValidationInput = {
 
 export function describeValidationRejection(reason: string): string {
   switch (reason) {
+    case 'keyboard-not-allowed':
+      return 'Run rejected: physical keyboard is disabled in Mouse-Only mode. Click the keys on screen.';
     case 'missing-stun-delay':
       return 'Run rejected: typed too fast during mistake stun cooldown. Please try again.';
     case 'missing-false-start-delay':
@@ -43,6 +47,7 @@ export type KeyLogValidationResult =
   | {
       valid: false;
       reason:
+        | 'keyboard-not-allowed'
         | 'invalid-log-shape'
         | 'non-increasing-timestamps'
         | 'wrong-letter-order'
@@ -72,8 +77,14 @@ export function validateKeyLog(input: KeyLogValidationInput): KeyLogValidationRe
     startedAtMs,
     serverNowMs,
     falseStarted,
+    clickOnly = false,
+    inputMode,
     allowIncomplete = false,
   } = input;
+
+  if (clickOnly && (inputMode === 'keyboard' || inputMode === 'mixed')) {
+    return { valid: false, reason: 'keyboard-not-allowed' };
+  }
 
   const wallTolerance = input.wallClockToleranceMs ?? ANTI_CHEAT_CONFIG.wallClockToleranceMs;
   const maxWallClockLagMs = input.maxWallClockLagMs;

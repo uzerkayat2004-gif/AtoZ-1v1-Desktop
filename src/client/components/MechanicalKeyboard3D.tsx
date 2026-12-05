@@ -19,6 +19,7 @@ type MechanicalKeyboard3DProps = {
   shakeKey: number;
   mirrored?: boolean | undefined;
   blackout?: boolean | undefined;
+  clickOnly?: boolean | undefined;
   hideActiveHighlight?: boolean | undefined;
   showKeyGuide?: boolean | undefined;
   customRows?: string[][] | undefined;
@@ -46,6 +47,7 @@ export function MechanicalKeyboard3D({
   shakeKey,
   mirrored = false,
   blackout = false,
+  clickOnly = false,
   hideActiveHighlight = false,
   showKeyGuide = false,
   customRows,
@@ -119,6 +121,7 @@ export function MechanicalKeyboard3D({
         {...(onLetterPress
           ? {
               onPointerDown: (e) => {
+                if (!e.isPrimary) return;
                 if (e.pointerType === 'mouse' && e.button !== 0) return;
                 e.preventDefault();
                 onLetterPress(letter);
@@ -130,7 +133,11 @@ export function MechanicalKeyboard3D({
         transition={{ duration: 0.09 }}
         data-key={letter}
         data-key-state={visualState}
-        className={`relative flex h-12 flex-1 touch-manipulation select-none flex-col items-center justify-center font-mono text-base font-extrabold ${
+        className={`relative flex flex-1 touch-manipulation select-none flex-col items-center justify-center font-mono font-extrabold ${
+          clickOnly
+            ? 'h-[52px] [@media(min-height:800px)]:h-14 [@media(min-height:1000px)]:h-16 text-lg'
+            : 'h-12 [@media(min-height:900px)]:h-14 text-base'
+        } ${
           onLetterPress ? 'cursor-pointer' : 'cursor-default'
         } ${cls}`}
       >
@@ -163,8 +170,18 @@ export function MechanicalKeyboard3D({
     );
   };
 
+  const capHeightCls = clickOnly
+    ? 'h-[52px] [@media(min-height:800px)]:h-14 [@media(min-height:1000px)]:h-16'
+    : 'h-12 [@media(min-height:900px)]:h-14';
+  const bottomCapHeightCls = clickOnly
+    ? 'h-12 [@media(min-height:800px)]:h-[52px] [@media(min-height:1000px)]:h-14'
+    : 'h-11';
+
   return (
-    <div className="mx-auto w-full max-w-4xl" style={{ perspective: '1400px' }}>
+    <div
+      className={`mx-auto w-full ${clickOnly ? 'max-w-5xl' : 'max-w-4xl xl:max-w-5xl'}`}
+      style={{ perspective: '1400px' }}
+    >
       <div
         className="mech-case-outer p-3 sm:p-5"
         style={{
@@ -230,18 +247,18 @@ export function MechanicalKeyboard3D({
               tabIndex={-1}
               onClick={onReset}
               title="Leave"
-              className="mech-cap-novelty-coral flex h-12 w-14 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold tracking-tight transition hover:brightness-105 active:translate-y-0.5"
+              className={`mech-cap-novelty-coral flex w-14 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold tracking-tight transition hover:brightness-105 active:translate-y-0.5 ${capHeightCls}`}
             >
               ESC
             </button>
             {row1.map(renderAlphaCap)}
-            <div className="mech-cap-mod flex h-12 w-14 shrink-0 select-none items-center justify-center font-mono text-xs font-bold">
+            <div className={`mech-cap-mod flex w-14 shrink-0 select-none items-center justify-center font-mono text-xs font-bold ${capHeightCls}`}>
               ⌫
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="mech-cap-mod flex h-12 w-16 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+            <div className={`mech-cap-mod flex w-16 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${capHeightCls}`}>
               TAB
             </div>
             <div className="flex flex-1 items-center gap-2">{row2.map(renderAlphaCap)}</div>
@@ -249,7 +266,7 @@ export function MechanicalKeyboard3D({
               type="button"
               tabIndex={-1}
               onClick={onSpaceClick}
-              className="mech-cap-novelty-amber flex h-12 w-18 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition hover:brightness-105 active:translate-y-0.5"
+              className={`mech-cap-novelty-amber flex w-18 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition hover:brightness-105 active:translate-y-0.5 ${capHeightCls}`}
             >
               ENTER ↵
             </button>
@@ -263,7 +280,7 @@ export function MechanicalKeyboard3D({
                 onClick={onToggleShift}
                 aria-pressed={shiftActive}
                 data-testid="desktop-shift-toggle"
-                className={`flex h-12 w-20 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition ${
+                className={`flex w-20 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition ${capHeightCls} ${
                   shiftActive
                     ? 'mech-cap-active text-accent ring-2 ring-accent'
                     : 'mech-cap-mod hover:brightness-105'
@@ -272,7 +289,7 @@ export function MechanicalKeyboard3D({
                 {shiftActive ? 'SHIFT ON' : 'SHIFT'}
               </button>
             ) : (
-              <div className="mech-cap-mod flex h-12 w-20 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+              <div className={`mech-cap-mod flex w-20 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${capHeightCls}`}>
                 SHIFT
               </div>
             )}
@@ -285,7 +302,7 @@ export function MechanicalKeyboard3D({
                 tabIndex={-1}
                 onClick={onToggleShift}
                 aria-pressed={shiftActive}
-                className={`flex h-12 w-22 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition ${
+                className={`flex w-22 shrink-0 cursor-pointer items-center justify-center font-mono text-[10px] font-extrabold transition ${capHeightCls} ${
                   shiftActive
                     ? 'mech-cap-active text-accent ring-2 ring-accent'
                     : 'mech-cap-mod hover:brightness-105'
@@ -294,20 +311,20 @@ export function MechanicalKeyboard3D({
                 {shiftActive ? 'SHIFT ON' : 'SHIFT'}
               </button>
             ) : (
-              <div className="mech-cap-mod flex h-12 w-22 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+              <div className={`mech-cap-mod flex w-22 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${capHeightCls}`}>
                 SHIFT
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="mech-cap-mod flex h-11 w-14 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+            <div className={`mech-cap-mod flex w-14 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${bottomCapHeightCls}`}>
               CTRL
             </div>
-            <div className="mech-cap-mod flex h-11 w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+            <div className={`mech-cap-mod flex w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${bottomCapHeightCls}`}>
               CMD
             </div>
-            <div className="mech-cap-mod flex h-11 w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+            <div className={`mech-cap-mod flex w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${bottomCapHeightCls}`}>
               ALT
             </div>
 
@@ -315,7 +332,7 @@ export function MechanicalKeyboard3D({
               type="button"
               tabIndex={-1}
               onClick={onSpaceClick}
-              className="mech-cap flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center overflow-hidden px-2 font-mono text-xs font-bold tracking-wider text-slate-500 transition hover:text-accent active:translate-y-0.5 dark:text-[#C8B6A2]"
+              className={`mech-cap flex min-w-0 flex-1 cursor-pointer items-center justify-center overflow-hidden px-2 font-mono text-xs font-bold tracking-wider text-slate-500 transition hover:text-accent active:translate-y-0.5 dark:text-[#C8B6A2] ${bottomCapHeightCls}`}
             >
               <span className="relative z-10 flex min-w-0 items-center justify-center gap-2">
                 <span className="inline-block h-1 w-6 shrink-0 rounded-full bg-indigo-200 dark:bg-[#EBA87B]/35" />
@@ -324,13 +341,13 @@ export function MechanicalKeyboard3D({
               </span>
             </button>
 
-            <div className="mech-cap-mod flex h-11 w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold">
+            <div className={`mech-cap-mod flex w-12 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold ${bottomCapHeightCls}`}>
               FN
             </div>
             {modeBadge ? (
               <div
                 data-testid="keyboard-mode-badge"
-                className="mech-cap-mod flex h-11 min-w-14 shrink-0 select-none items-center justify-center gap-1 px-2 font-mono text-[10px] font-bold"
+                className={`mech-cap-mod flex min-w-14 shrink-0 select-none items-center justify-center gap-1 px-2 font-mono text-[10px] font-bold ${bottomCapHeightCls}`}
               >
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 {modeBadge}
@@ -338,7 +355,7 @@ export function MechanicalKeyboard3D({
             ) : (
               <div
                 data-testid="keyboard-mode-badge"
-                className="mech-cap-mod flex h-11 w-14 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold text-ink-3"
+                className={`mech-cap-mod flex w-14 shrink-0 select-none items-center justify-center font-mono text-[10px] font-bold text-ink-3 ${bottomCapHeightCls}`}
               >
                 <span className="h-2 w-2 rounded-full bg-emerald-400/70" />
               </div>

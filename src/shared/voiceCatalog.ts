@@ -5,6 +5,18 @@ export interface VoiceLineEntry {
   readonly text: string;
 }
 
+export interface UnrecordedVoiceLineEntry extends VoiceLineEntry {
+  readonly status: 'TO RECORD';
+}
+
+export const VOICE_LINES_TO_RECORD: readonly UnrecordedVoiceLineEntry[] = [
+  {
+    id: 'mouse_only_keyboard_off',
+    status: 'TO RECORD',
+    text: 'Mouse only. Your keyboard is off.',
+  },
+];
+
 export { SKIPPED_LEGACY_VOICE_IDS, isSkippedLegacyVoiceId };
 
 /**

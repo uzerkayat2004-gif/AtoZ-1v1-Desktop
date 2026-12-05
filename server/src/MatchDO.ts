@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../src/shared/config';
+import { pickBotReadyDelayMs } from '../../src/shared/readyStateMachine';
 import { generateSmartBotRoundSchedule } from '../../src/shared/bots';
 import type {
   KeyLogEntry,
@@ -88,8 +89,17 @@ export class MatchDO extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(match.readyDeadlineAt);
       return;
     }
-    if (match.status === 'round-over' && match.readyDeadlineAt > 0) {
-      await this.ctx.storage.setAlarm(match.readyDeadlineAt);
+    if (match.status === 'round-over') {
+      const pendingBotTimes = Object.entries(match.botReadyAt ?? {})
+        .filter(([uid, at]) => !match.readyBy[uid] && at > 0)
+        .map(([, at]) => at);
+      const nextAt = Math.min(
+        ...(pendingBotTimes.length > 0 ? pendingBotTimes : [Infinity]),
+        match.readyDeadlineAt > 0 ? match.readyDeadlineAt : Infinity
+      );
+      if (Number.isFinite(nextAt)) {
+        await this.ctx.storage.setAlarm(nextAt);
+      }
       return;
     }
     if (match.status === 'countdown' && match.roundStartAt > 0) {
@@ -182,10 +192,15 @@ export class MatchDO extends DurableObject<Env> {
     match.submissions = {};
     match.lastProgressIndex = { [p1.userId]: 0, [p2.userId]: 0 };
 
-    const nextReady: Record<string, boolean> = {};
-    if (p1.isBot) nextReady[p1.userId] = true;
-    if (p2.isBot) nextReady[p2.userId] = true;
+    const nextReady: Record<string, boolean> = {
+      [p1.userId]: false,
+      [p2.userId]: false,
+    };
+    const nextBotReadyAt: Record<string, number> = {};
+    if (p1.isBot) nextBotReadyAt[p1.userId] = nowMs + pickBotReadyDelayMs();
+    if (p2.isBot) nextBotReadyAt[p2.userId] = nowMs + pickBotReadyDelayMs();
     match.readyBy = nextReady;
+    match.botReadyAt = Object.keys(nextBotReadyAt).length > 0 ? nextBotReadyAt : undefined;
 
     const botPlayer = p1.isBot ? p1 : p2.isBot ? p2 : null;
     const humanPlayer = p1.isBot ? p2 : p1;
@@ -202,7 +217,7 @@ export class MatchDO extends DurableObject<Env> {
 
     match.status = 'round-over';
     match.readyDeadlineAt = nowMs + LIVE_MATCH_CONFIG.interRoundBreakMs;
-    match.roundStartAt = match.readyDeadlineAt + LIVE_MATCH_CONFIG.readyCountdownMs;
+    match.roundStartAt = 0;
 
     await this.saveMatch(match);
     await this.scheduleNextAlarm(match);
@@ -233,13 +248,29 @@ export class MatchDO extends DurableObject<Env> {
       return true;
     }
 
-    if (match.status === 'round-over' && match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt) {
-      match.status = 'countdown';
-      match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
-      await this.saveMatch(match);
-      await this.scheduleNextAlarm(match);
-      this.broadcast({ type: 'match', match, serverNow: now });
-      return true;
+    if (match.status === 'round-over') {
+      let botChanged = false;
+      for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
+        if (!match.readyBy[botId] && now >= readyAt) {
+          match.readyBy[botId] = true;
+          botChanged = true;
+        }
+      }
+      const allReady = match.players.every((p) => Boolean(match.readyBy[p.userId]));
+      if (allReady || (match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt)) {
+        match.status = 'countdown';
+        match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+        await this.saveMatch(match);
+        await this.scheduleNextAlarm(match);
+        this.broadcast({ type: 'match', match, serverNow: now });
+        return true;
+      }
+      if (botChanged) {
+        await this.saveMatch(match);
+        await this.scheduleNextAlarm(match);
+        this.broadcast({ type: 'match', match, serverNow: now });
+        return true;
+      }
     }
 
     if (match.status === 'countdown' && match.roundStartAt > 0 && now >= match.roundStartAt) {
@@ -517,7 +548,12 @@ export class MatchDO extends DurableObject<Env> {
       const now = Date.now();
       if (match.status === 'ready-check' || match.status === 'round-over') {
         match.readyBy[callerId] = true;
-        const allReady = match.players.every((p) => p.isBot || match.readyBy[p.userId]);
+        for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
+          if (!match.readyBy[botId] && now >= readyAt) {
+            match.readyBy[botId] = true;
+          }
+        }
+        const allReady = match.players.every((p) => Boolean(match.readyBy[p.userId]));
         if (allReady) {
           match.status = 'countdown';
           match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
@@ -573,6 +609,7 @@ export class MatchDO extends DurableObject<Env> {
         mistakes?: number;
         falseStarted: boolean;
         timedOut?: boolean;
+        inputMode?: 'keyboard' | 'pointer' | 'mixed';
       }>(request);
       if (!parsed.ok) return internalJson({ error: parsed.error }, parsed.status);
 
@@ -594,6 +631,7 @@ export class MatchDO extends DurableObject<Env> {
         falseStarted: Boolean(parsed.data.falseStarted),
         timedOut: Boolean(parsed.data.timedOut),
         mistakes: parsed.data.mistakes,
+        inputMode: parsed.data.inputMode,
         nowMs: now,
       });
       match.submissions[callerId] = sub;

@@ -1064,6 +1064,16 @@ export const ROUND_AND_MATCH_RESULT_SCRIPTS = {
   match_lose: 'You lost the match.',
 };
 
+// Lines pending TTS recording (not yet in manifest.json; do not play yet at runtime)
+export const TO_RECORD_VOICE_LINES = [
+  {
+    id: 'mouse_only_keyboard_off',
+    category: 'mouse_only_keyboard_off',
+    status: 'TO RECORD',
+    text: 'Mouse only. Your keyboard is off.',
+  },
+];
+
 export function getAllCharacterScriptLines() {
   const result = {};
   for (const cfg of CHARACTER_CONFIGS) {

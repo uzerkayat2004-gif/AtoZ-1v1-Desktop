@@ -149,6 +149,8 @@ export function ruleDefinitionToSoloSpec(
     runs: rule.runs,
     letterCount: rule.letterCount,
     limitMs,
+    ...(rule.clickOnly || rule.mirrored ? { clickOnly: true } : {}),
+    ...(rule.mirrored ? { mirrored: true } : {}),
     ...(rule.suddenDeath ? { suddenDeath: true } : {}),
     ...(typeof rule.blindAfterIndex === 'number'
       ? { blindAfterIndex: rule.blindAfterIndex }
@@ -183,6 +185,7 @@ export function ruleDefinitionToDuelSpec(
     runs: rule.runs,
     letterCount: rule.letterCount,
     roundLimitMs: rule.limitMs,
+    ...(rule.clickOnly || rule.mirrored ? { clickOnly: true } : {}),
     ...(rule.mirrored ? { mirrored: true } : {}),
     ...(rule.suddenDeath ? { suddenDeath: true } : {}),
     ...(rule.handicapEnabled ? { handicapEnabled: true } : {}),

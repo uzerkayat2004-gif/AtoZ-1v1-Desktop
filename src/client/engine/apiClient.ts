@@ -291,6 +291,7 @@ export const apiClient = {
     mistakes?: number;
     falseStarted: boolean;
     timedOut?: boolean;
+    inputMode?: 'keyboard' | 'pointer' | 'mixed';
   }): Promise<{ match: MatchState; serverNow: number }> {
     if (!isRemoteMatchId(body.matchId)) {
       return localStore.finishMatchRound(body);

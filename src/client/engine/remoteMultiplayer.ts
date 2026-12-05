@@ -498,6 +498,7 @@ export const remoteMultiplayer = {
       mistakes?: number;
       falseStarted: boolean;
       timedOut?: boolean;
+      inputMode?: 'keyboard' | 'pointer' | 'mixed';
     },
     claim: RemotePlayerClaim
   ): Promise<{ match: MatchState; serverNow: number }> {

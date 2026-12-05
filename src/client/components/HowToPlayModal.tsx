@@ -65,6 +65,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
                   Type the target letter sequence (<strong className="text-ink">A → Z</strong> or daily rule) on your physical keyboard as fast as you can.
                 </li>
                 <li>
+                  <strong className="text-ink">Mirror &amp; Blackout modes:</strong> Mouse only. Your real keyboard won&apos;t work in this one. Click the keys on screen instead.
+                </li>
+                <li>
                   Press <kbd className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink">Enter</kbd> or <kbd className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink">Space</kbd> to start the countdown once you enter an arena.
                 </li>
                 <li>

@@ -28,19 +28,30 @@ describe('AtoZ v0.0.28 Inter-round 30s break & Ready gate', () => {
     expect(botBreak.status).toBe('round-over');
     expect(botBreak.readyDeadlineAt).toBe(t0 + LIVE_MATCH_CONFIG.interRoundBreakMs);
     expect(botBreak.roundStartAt).toBe(0);
-    expect(botBreak.readyBy['bot']).toBe(true);
+    expect(botBreak.readyBy['bot']).toBe(false);
     expect(botBreak.readyBy['human']).toBe(false);
+    expect(botBreak.botReadyAtByUser?.['bot']).toBeGreaterThanOrEqual(t0 + 900);
+
+    // Advance past bot's delayed ready time -> bot flips Ready, human still waits for own Ready click
+    const botDelayAt = botBreak.botReadyAtByUser!['bot']!;
+    const afterBotReady = advanceReadyAndCountdownState({
+      state: botBreak,
+      nowMs: botDelayAt,
+    });
+    expect(afterBotReady.readyBy['bot']).toBe(true);
+    expect(afterBotReady.readyBy['human']).toBe(false);
+    expect(afterBotReady.status).toBe('round-over');
 
     const botAfterReady = markPlayerReadyInState({
-      state: botBreak,
+      state: afterBotReady,
       userId: 'human',
-      nowMs: t0 + 4000,
+      nowMs: botDelayAt + 1500,
     });
     expect(botAfterReady.status).toBe('countdown');
-    expect(botAfterReady.roundStartAt).toBe(t0 + 4000 + 5000);
-    expect(getCountdownNumber(botAfterReady.roundStartAt, t0 + 4000, 5)).toBe(5);
-    expect(getCountdownNumber(botAfterReady.roundStartAt, t0 + 8100, 5)).toBe(1);
-    expect(getCountdownNumber(botAfterReady.roundStartAt, t0 + 9000, 5)).toBe(0);
+    expect(botAfterReady.roundStartAt).toBe(botDelayAt + 1500 + 5000);
+    expect(getCountdownNumber(botAfterReady.roundStartAt, botDelayAt + 1500, 5)).toBe(5);
+    expect(getCountdownNumber(botAfterReady.roundStartAt, botDelayAt + 5600, 5)).toBe(1);
+    expect(getCountdownNumber(botAfterReady.roundStartAt, botDelayAt + 6500, 5)).toBe(0);
 
     const h2hBreak = createInterRoundBreakState({
       playerIds: ['u1', 'u2'],

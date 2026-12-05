@@ -91,7 +91,8 @@ export const DUEL_DAILY_CONFIG = {
   },
   mirrorDuel: {
     name: 'Mirror Duel',
-    description: 'Best of 3 with a flipped left-to-right keyboard.',
+    description:
+      "Best of 3 with a flipped left-to-right keyboard. Mouse only. Your real keyboard won't work in this one.",
     seriesFormat: 3 as const,
     roundLimitMs: 45000,
     runs: 1,

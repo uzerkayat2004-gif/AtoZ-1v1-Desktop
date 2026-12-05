@@ -69,6 +69,7 @@ import {
   normalizeChallengeJoinCode,
 } from '../../shared/shareLinks';
 import { sanitizeFriendTauntConfig } from '../../shared/taunts';
+import { pickBotReadyDelayMs } from '../../shared/readyStateMachine';
 import {
   buildGremlinGhost,
   computeGremlinTargetMs,
@@ -228,6 +229,8 @@ type ActiveSoloRace = {
   sequence: string[];
   limitMs: number | null;
   challengeName: string;
+  clickOnly?: boolean;
+  mirrored?: boolean;
   suddenDeath: boolean;
   startedAt: number | null;
 };
@@ -259,6 +262,7 @@ type ActiveCustomRace = {
   ruleId: CustomChallengeRuleId;
   sequence: string[];
   limitMs: number;
+  clickOnly: boolean;
   suddenDeath: boolean;
   startedAt: number | null;
 };
@@ -284,6 +288,39 @@ let queueState: {
 let pendingMatchId: string | null = null;
 let pendingDojoId: string | null = null;
 let pendingCupMatchId: string | null = null;
+
+function cloneMatchSnapshot(match: MatchState): MatchState {
+  return {
+    ...match,
+    playerIds: [...match.playerIds],
+    players: [...match.players],
+    scores: { ...match.scores },
+    readyBy: { ...match.readyBy },
+    submissions: { ...match.submissions },
+    lastProgressIndex: { ...match.lastProgressIndex },
+    lastProgressAt: { ...match.lastProgressAt },
+    lastHeartbeatAt: { ...match.lastHeartbeatAt },
+    roundHistory: [...match.roundHistory],
+    ...(match.botReadyAt ? { botReadyAt: { ...match.botReadyAt } } : {}),
+  };
+}
+
+function cloneCupSnapshot(session: CupStartMatchResponse): CupStartMatchResponse {
+  return {
+    ...session,
+    ...(session.readyBy ? { readyBy: { ...session.readyBy } } : {}),
+    ...(session.roundResults ? { roundResults: [...session.roundResults] } : {}),
+    ...(session.completedRounds ? { completedRounds: [...session.completedRounds] } : {}),
+  };
+}
+
+function cloneDojoSnapshot(session: BotDojoSession): BotDojoSession {
+  return {
+    ...session,
+    readyBy: { ...session.readyBy },
+    roundResults: [...session.roundResults],
+  };
+}
 
 function readStorageRaw(key: string): string | null {
   try {
@@ -508,6 +545,8 @@ type NormalizedKeyLogResult = {
 function evaluateRunKeyLog(params: {
   expectedLength: number;
   keyLog: KeyLogEntry[];
+  clickOnly?: boolean | undefined;
+  inputMode?: 'keyboard' | 'pointer' | 'mixed' | undefined;
   suddenDeath?: boolean | undefined;
   falseStarted: boolean;
   timedOut: boolean;
@@ -526,6 +565,8 @@ function evaluateRunKeyLog(params: {
     startedAtMs,
     serverNowMs: nowMs,
     falseStarted: params.falseStarted,
+    clickOnly: params.clickOnly,
+    inputMode: params.inputMode,
     allowIncomplete: params.timedOut || Boolean(params.suddenDeath),
     mistakeStunMs: params.mistakeStunMs,
   };
@@ -972,11 +1013,20 @@ function buildBotMatchVsPlayer(params: {
     mode: params.mode,
     queueOrigin: params.queueOrigin,
     unrankedBotFallback: params.unrankedBotFallback,
+    ...(rule?.kind ? { duelKind: rule.kind } : {}),
     sequenceMode: rule?.sequenceMode ?? params.sequenceMode,
     seriesFormat: params.seriesFormat,
     runs: rule?.runs ?? 1,
     letterCount: seq.length,
     roundLimitMs: rule?.roundLimitMs ?? GAME_CONFIG.rankedRoundLimitMs,
+    ...(rule?.mirrored ? { mirrored: true, clickOnly: true } : {}),
+    ...(rule?.clickOnly ? { clickOnly: true } : {}),
+    ...(rule?.suddenDeath ? { suddenDeath: true } : {}),
+    ...(rule?.handicapEnabled ? { handicapEnabled: true } : {}),
+    ...(rule?.tugOfWar ? { tugOfWar: true } : {}),
+    ...(rule?.stealOnMistake ? { stealOnMistake: true } : {}),
+    ...(rule?.pressureShrink ? { pressureShrink: true } : {}),
+    ...(rule?.mixedBo7 ? { mixedBo7: true } : {}),
     taunts: params.taunts,
     status: 'countdown',
     players: [selfParticipant, botParticipant],
@@ -1234,6 +1284,8 @@ export const localStore = {
       sequence: seq,
       limitMs,
       challengeName,
+      clickOnly: !isSprint && Boolean(soloSpec.clickOnly || soloSpec.mirrored),
+      mirrored: !isSprint && Boolean(soloSpec.mirrored),
       suddenDeath: !isSprint && Boolean(soloSpec.suddenDeath),
       startedAt: null,
     });
@@ -1273,6 +1325,8 @@ export const localStore = {
       isPractice: !isSprint && Boolean(state.soloDailyByDay[dayKey]),
       challengeName,
       soloKind: isSprint ? 'classic-sprint' : soloSpec.kind,
+      clickOnly: !isSprint ? Boolean(soloSpec.clickOnly || soloSpec.mirrored) : false,
+      mirrored: !isSprint ? Boolean(soloSpec.mirrored) : false,
       suddenDeath: !isSprint ? soloSpec.suddenDeath : false,
       blindAfterIndex: !isSprint ? soloSpec.blindAfterIndex : null,
       requireShift: !isSprint ? soloSpec.requireShift : false,
@@ -1304,6 +1358,8 @@ export const localStore = {
     const validation = evaluateRunKeyLog({
       expectedLength: sequence.length,
       keyLog: body.keyLog,
+      clickOnly: Boolean(race?.clickOnly || race?.mirrored),
+      inputMode: body.inputMode,
       suddenDeath: race?.suddenDeath ?? false,
       falseStarted: body.falseStarted,
       timedOut: Boolean(body.timedOut),
@@ -1313,11 +1369,16 @@ export const localStore = {
     });
 
     const completed = validation.completed;
+    const mistakeCount = body.keyLog.filter((e) => !e[2]).length;
+    const typoTaxPenaltyMs =
+      rule?.typoTaxMs && rule.typoTaxMs > 0 ? mistakeCount * rule.typoTaxMs : 0;
+    const effectiveTimeMs =
+      validation.timeMs !== null ? validation.timeMs + typoTaxPenaltyMs : null;
     const passed =
       validation.accepted &&
       completed &&
-      (race?.limitMs === null || (validation.timeMs ?? 0) <= (race?.limitMs ?? Infinity));
-    const timeMs = passed ? validation.timeMs : null;
+      (race?.limitMs === null || (effectiveTimeMs ?? 0) <= (race?.limitMs ?? Infinity));
+    const timeMs = passed ? effectiveTimeMs : null;
     const isPractice = Boolean(body.practiceGuideUsed);
 
     let isNewPb = false;
@@ -1518,7 +1579,7 @@ export const localStore = {
     const clean = normalizeChallengeJoinCode(code);
     const room = localFriendRooms.get(clean) ?? null;
     const match = room?.matchId ? (activeMatches.get(room.matchId) ?? null) : null;
-    return { room, match };
+    return { room, match: match ? cloneMatchSnapshot(match) : null };
   },
 
   async joinRoom(code: string): Promise<{ match: MatchState }> {
@@ -1541,13 +1602,30 @@ export const localStore = {
       taunts: room.taunts,
     });
     room.matchId = match.matchId;
-    return { match };
+    return { match: cloneMatchSnapshot(match) };
   },
 
   async getMatchState(matchId: string): Promise<{ match: MatchState; serverNow: number }> {
     const match = activeMatches.get(matchId);
     if (!match) throw new Error('Match session expired.');
-    return { match, serverNow: Date.now() };
+    const now = Date.now();
+    if (match.status === 'round-over') {
+      for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
+        if (!match.readyBy[botId] && now >= readyAt) {
+          match.readyBy[botId] = true;
+        }
+      }
+      const allReady = match.playerIds.every((id) => Boolean(match.readyBy[id]));
+      if (allReady || (match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt)) {
+        match.status = 'countdown';
+        match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+        match.updatedAt = now;
+      }
+    } else if (match.status === 'countdown' && match.roundStartAt > 0 && now >= match.roundStartAt) {
+      match.status = 'racing';
+      match.updatedAt = now;
+    }
+    return { match: cloneMatchSnapshot(match), serverNow: now };
   },
 
   async sendProgress(matchId: string, index: number): Promise<{ ok: boolean }> {
@@ -1561,11 +1639,15 @@ export const localStore = {
   },
 
   async sendHeartbeat(matchId: string): Promise<{ match: MatchState; serverNow: number }> {
-    const match = activeMatches.get(matchId);
-    if (!match) throw new Error('Match session expired.');
+    const { match, serverNow } = await localStore.getMatchState(matchId);
+    const liveMatchRef = activeMatches.get(matchId);
     const uid = resolveCurrentPlayerId();
-    match.lastHeartbeatAt[uid] = Date.now();
-    return { match, serverNow: Date.now() };
+    if (liveMatchRef) {
+      liveMatchRef.lastHeartbeatAt[uid] = serverNow;
+      return { match: cloneMatchSnapshot(liveMatchRef), serverNow };
+    }
+    match.lastHeartbeatAt[uid] = serverNow;
+    return { match, serverNow };
   },
 
   async finishMatchRound(body: {
@@ -1575,6 +1657,7 @@ export const localStore = {
     mistakes?: number;
     falseStarted: boolean;
     timedOut?: boolean;
+    inputMode?: 'keyboard' | 'pointer' | 'mixed';
   }): Promise<{ match: MatchState; serverNow: number }> {
     const state = loadPersistedState();
     const match = activeMatches.get(body.matchId);
@@ -1595,6 +1678,10 @@ export const localStore = {
     const val = evaluateRunKeyLog({
       expectedLength: match.sequence.length,
       keyLog: body.keyLog,
+      clickOnly: Boolean(
+        match.clickOnly || match.mirrored || match.duelKind === 'mirror-duel'
+      ),
+      inputMode: body.inputMode,
       suddenDeath: Boolean(match.suddenDeath),
       falseStarted: body.falseStarted,
       timedOut: Boolean(body.timedOut),
@@ -1671,8 +1758,12 @@ export const localStore = {
       }
       savePersistedState(state);
     } else {
+      const now = Date.now();
       match.status = 'round-over';
       match.currentRound = body.round + 1;
+      match.roundSeed = `${match.matchId}:r${match.currentRound}`;
+      match.submissions = {};
+      match.lastProgressIndex = { [selfId]: 0, [opp.userId]: 0 };
       const nextSeq = generateSequenceForKind(match.sequenceMode, {
         runs: match.runs,
         seed: `${match.matchId}:r${match.currentRound}`,
@@ -1686,11 +1777,17 @@ export const localStore = {
         seed: `${match.matchId}:r${match.currentRound}`,
       });
       match.botSchedules = { ...(match.botSchedules ?? {}), [match.currentRound]: nextBotSched };
-      match.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.nextRoundDelayMs;
+      match.readyBy = {
+        [selfId]: false,
+        [opp.userId]: false,
+      };
+      match.botReadyAt = opp.isBot ? { [opp.userId]: now + pickBotReadyDelayMs() } : undefined;
+      match.readyDeadlineAt = now + LIVE_MATCH_CONFIG.interRoundBreakMs;
+      match.roundStartAt = 0;
     }
 
     match.updatedAt = Date.now();
-    return { match, serverNow: Date.now() };
+    return { match: cloneMatchSnapshot(match), serverNow: Date.now() };
   },
 
   async forfeitMatch(matchId: string): Promise<{ match: MatchState }> {
@@ -1702,17 +1799,27 @@ export const localStore = {
     match.winnerUserId = oppId;
     match.reason = 'Forfeited';
     pendingMatchId = null;
-    return { match };
+    return { match: cloneMatchSnapshot(match) };
   },
 
   async readyMatch(matchId: string): Promise<{ match: MatchState; serverNow: number }> {
     const match = activeMatches.get(matchId);
     if (!match) throw new Error('Match session expired.');
+    const now = Date.now();
     const selfId = resolveCurrentPlayerId();
     match.readyBy[selfId] = true;
-    match.status = 'countdown';
-    match.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
-    return { match, serverNow: Date.now() };
+    for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
+      if (!match.readyBy[botId] && now >= readyAt) {
+        match.readyBy[botId] = true;
+      }
+    }
+    const allReady = match.playerIds.every((id) => Boolean(match.readyBy[id]));
+    if (allReady || (match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt)) {
+      match.status = 'countdown';
+      match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+    }
+    match.updatedAt = now;
+    return { match: cloneMatchSnapshot(match), serverNow: now };
   },
 
   async sendEmote(_matchId: string, _emote: MatchEmote): Promise<{ ok: boolean }> {
@@ -1841,12 +1948,15 @@ export const localStore = {
       currentRound: 1,
       playerScore: 0,
       opponentScore: 0,
+      readyBy: { [state.profile.userId]: false, [opponent.userId]: false },
+      botReadyAt: 0,
+      roundStartAt: 0,
       roundResults: [],
       completedRounds: [],
     };
     activeCupSessions.set(matchId, session);
     pendingCupMatchId = matchId;
-    return session;
+    return cloneCupSnapshot(session);
   },
 
   async getCupMatchState(
@@ -1855,7 +1965,28 @@ export const localStore = {
   ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
     const session = activeCupSessions.get(matchId);
     if (!session) throw new Error('Cup session not found.');
-    return { session, serverNow: Date.now() };
+    const now = Date.now();
+    const state = loadPersistedState();
+    const selfId = state.profile.userId;
+    if (session.sessionStatus === 'round-break') {
+      const readyBy = { ...(session.readyBy ?? {}) };
+      if (session.botReadyAt && now >= session.botReadyAt) {
+        readyBy[session.opponent.userId] = true;
+      }
+      session.readyBy = readyBy;
+      const allReady = Boolean(readyBy[selfId] && readyBy[session.opponent.userId]);
+      if (allReady || (session.breakDeadlineAt && now >= session.breakDeadlineAt)) {
+        session.sessionStatus = 'countdown';
+        session.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+      }
+    } else if (
+      session.sessionStatus === 'countdown' &&
+      session.roundStartAt &&
+      now >= session.roundStartAt
+    ) {
+      session.sessionStatus = 'racing';
+    }
+    return { session: cloneCupSnapshot(session), serverNow: now };
   },
 
   async readyCupMatch(
@@ -1864,9 +1995,21 @@ export const localStore = {
   ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
     const session = activeCupSessions.get(matchId);
     if (!session) throw new Error('Cup session not found.');
-    session.sessionStatus = 'countdown';
-    session.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
-    return { session, serverNow: Date.now() };
+    const now = Date.now();
+    const state = loadPersistedState();
+    const selfId = state.profile.userId;
+    const readyBy = { ...(session.readyBy ?? {}) };
+    readyBy[selfId] = true;
+    if (session.botReadyAt && now >= session.botReadyAt) {
+      readyBy[session.opponent.userId] = true;
+    }
+    session.readyBy = readyBy;
+    const allReady = Boolean(readyBy[selfId] && readyBy[session.opponent.userId]);
+    if (allReady || (session.breakDeadlineAt && now >= session.breakDeadlineAt)) {
+      session.sessionStatus = 'countdown';
+      session.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+    }
+    return { session: cloneCupSnapshot(session), serverNow: now };
   },
 
   async startCupRound(
@@ -1878,8 +2021,10 @@ export const localStore = {
     if (!session) throw new Error('Cup session not found.');
     session.currentRound = round;
     session.sessionStatus = 'countdown';
-    session.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
-    return { session, serverNow: Date.now() };
+    session.roundStartAt =
+      Date.now() +
+      (round > 1 ? LIVE_MATCH_CONFIG.readyCountdownMs : LIVE_MATCH_CONFIG.countdownMs);
+    return { session: cloneCupSnapshot(session), serverNow: Date.now() };
   },
 
   async finishCupRound(body: {
@@ -1943,6 +2088,8 @@ export const localStore = {
       ghostTimeMs,
       won,
       playerAccuracyPct: val.accuracyPct,
+      playerCursor: val.reachedIndex,
+      oppCursor: roundData.sequence.length,
     };
     session.roundResults = [...(session.roundResults ?? []), rSummary];
     session.completedRounds = [
@@ -1964,10 +2111,17 @@ export const localStore = {
       pScore >= needed || oScore >= needed || body.round >= session.seriesFormat;
 
     if (!finished) {
+      const now = Date.now();
       session.sessionStatus = 'round-break';
       session.currentRound = body.round + 1;
-      session.breakDeadlineAt = Date.now() + LIVE_MATCH_CONFIG.interRoundBreakMs;
-      return { finished: false, session, serverNow: Date.now() };
+      session.breakDeadlineAt = now + LIVE_MATCH_CONFIG.interRoundBreakMs;
+      session.roundStartAt = 0;
+      session.readyBy = {
+        [state.profile.userId]: false,
+        [session.opponent.userId]: false,
+      };
+      session.botReadyAt = now + pickBotReadyDelayMs();
+      return { finished: false, session: cloneCupSnapshot(session), serverNow: now };
     }
 
     session.sessionStatus = 'finished';
@@ -2024,7 +2178,7 @@ export const localStore = {
     const cupView = buildCupTournamentView(state, body.dayKey);
     return {
       finished: true,
-      session,
+      session: cloneCupSnapshot(session),
       finishResponse: {
         cup: cupView,
         match: updatedMatch,
@@ -2110,6 +2264,7 @@ export const localStore = {
       seed: `${dojoId}:r1`,
     });
     const sched = generatePresetBotSchedule(bot, body.sequenceMode, seq.length, `${dojoId}:r1`);
+    const state = loadPersistedState();
     const session: BotDojoSession = {
       dojoId,
       bot,
@@ -2123,28 +2278,53 @@ export const localStore = {
       status: 'ready',
       breakDeadlineAt: 0,
       roundStartAt: Date.now() + LIVE_MATCH_CONFIG.countdownMs,
-      readyBy: { player: false, bot: true },
+      readyBy: { [state.profile.userId]: false, [bot.id]: false },
+      botReadyAt: 0,
       botSchedule: sched,
       roundResults: [],
     };
     activeDojoSessions.set(dojoId, session);
     pendingDojoId = dojoId;
-    return { session, serverNow: Date.now() };
+    return { session: cloneDojoSnapshot(session), serverNow: Date.now() };
   },
 
   async getDojoState(dojoId: string): Promise<{ session: BotDojoSession; serverNow: number }> {
     const session = activeDojoSessions.get(dojoId);
     if (!session) throw new Error('Dojo session expired.');
-    return { session, serverNow: Date.now() };
+    const now = Date.now();
+    const state = loadPersistedState();
+    const selfId = state.profile.userId;
+    if (session.status === 'round-break') {
+      if (session.botReadyAt && now >= session.botReadyAt) {
+        session.readyBy[session.bot.id] = true;
+      }
+      const allReady = Boolean(session.readyBy[selfId] && session.readyBy[session.bot.id]);
+      if (allReady || (session.breakDeadlineAt > 0 && now >= session.breakDeadlineAt)) {
+        session.status = 'countdown';
+        session.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+      }
+    } else if (session.status === 'countdown' && session.roundStartAt > 0 && now >= session.roundStartAt) {
+      session.status = 'racing';
+    }
+    return { session: cloneDojoSnapshot(session), serverNow: now };
   },
 
   async readyDojo(dojoId: string): Promise<{ session: BotDojoSession; serverNow: number }> {
     const session = activeDojoSessions.get(dojoId);
     if (!session) throw new Error('Dojo session expired.');
-    session.readyBy.player = true;
-    session.status = 'countdown';
-    session.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
-    return { session, serverNow: Date.now() };
+    const now = Date.now();
+    const state = loadPersistedState();
+    const selfId = state.profile.userId;
+    session.readyBy[selfId] = true;
+    if (session.botReadyAt && now >= session.botReadyAt) {
+      session.readyBy[session.bot.id] = true;
+    }
+    const allReady = Boolean(session.readyBy[selfId] && session.readyBy[session.bot.id]);
+    if (allReady || (session.breakDeadlineAt > 0 && now >= session.breakDeadlineAt)) {
+      session.status = 'countdown';
+      session.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+    }
+    return { session: cloneDojoSnapshot(session), serverNow: now };
   },
 
   async startDojoRound(
@@ -2167,8 +2347,10 @@ export const localStore = {
     session.sequence = seq;
     session.botSchedule = { ...sched, roundNumber: round };
     session.status = 'countdown';
-    session.roundStartAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
-    return { session, serverNow: Date.now() };
+    session.roundStartAt =
+      Date.now() +
+      (round > 1 ? LIVE_MATCH_CONFIG.readyCountdownMs : LIVE_MATCH_CONFIG.countdownMs);
+    return { session: cloneDojoSnapshot(session), serverNow: Date.now() };
   },
 
   async finishDojoRound(body: {
@@ -2189,6 +2371,7 @@ export const localStore = {
     };
     serverNow: number;
   }> {
+    const state = loadPersistedState();
     const session = activeDojoSessions.get(body.dojoId);
     if (!session) throw new Error('Dojo session expired.');
     const val = evaluateRunKeyLog({
@@ -2209,6 +2392,8 @@ export const localStore = {
       botTimeMs,
       won,
       playerAccuracyPct: val.accuracyPct,
+      playerCursor: val.reachedIndex,
+      botCursor: session.sequence.length,
     });
 
     const needed = Math.ceil(session.seriesFormat / 2);
@@ -2218,10 +2403,30 @@ export const localStore = {
       body.round >= session.seriesFormat;
 
     if (!finished) {
+      const now = Date.now();
+      const nextRound = body.round + 1;
+      const nextSeq = generateSequenceForKind(session.sequenceMode, {
+        runs: 1,
+        seed: `${body.dojoId}:r${nextRound}`,
+      });
+      const nextSched = generatePresetBotSchedule(
+        session.bot,
+        session.sequenceMode,
+        nextSeq.length,
+        `${body.dojoId}:r${nextRound}`
+      );
       session.status = 'round-break';
-      session.currentRound = body.round + 1;
-      session.breakDeadlineAt = Date.now() + LIVE_MATCH_CONFIG.interRoundBreakMs;
-      return { finished: false, session, serverNow: Date.now() };
+      session.currentRound = nextRound;
+      session.sequence = nextSeq;
+      session.botSchedule = { ...nextSched, roundNumber: nextRound };
+      session.breakDeadlineAt = now + LIVE_MATCH_CONFIG.interRoundBreakMs;
+      session.roundStartAt = 0;
+      session.readyBy = {
+        [state.profile.userId]: false,
+        [session.bot.id]: false,
+      };
+      session.botReadyAt = now + pickBotReadyDelayMs();
+      return { finished: false, session: cloneDojoSnapshot(session), serverNow: now };
     }
 
     session.status = 'finished';
@@ -2237,7 +2442,7 @@ export const localStore = {
     );
     return {
       finished: true,
-      session,
+      session: cloneDojoSnapshot(session),
       summary: {
         won: session.playerScore > session.botScore,
         playerScore: session.playerScore,
@@ -2311,6 +2516,8 @@ export const localStore = {
     const val = evaluateRunKeyLog({
       expectedLength: seq.length,
       keyLog: body.keyLog,
+      clickOnly: Boolean(twist.clickOnly || twist.mirrored),
+      inputMode: body.inputMode,
       suddenDeath: twist.suddenDeath,
       falseStarted: body.falseStarted,
       timedOut: Boolean(body.timedOut),
@@ -2871,6 +3078,7 @@ export const localStore = {
       ruleId: challenge.ruleId,
       sequence: challenge.sequence,
       limitMs: challenge.limitMs,
+      clickOnly: Boolean(challenge.clickOnly || challenge.mirrored),
       suddenDeath: challenge.suddenDeath,
       startedAt: null,
     });
@@ -2903,6 +3111,7 @@ export const localStore = {
     mistakes: number;
     falseStarted: boolean;
     timedOut?: boolean;
+    inputMode?: 'keyboard' | 'pointer' | 'mixed';
   }): Promise<{
     accepted: boolean;
     isHostSetup: boolean;
@@ -2928,6 +3137,8 @@ export const localStore = {
     const val = evaluateRunKeyLog({
       expectedLength: race.sequence.length,
       keyLog: body.keyLog,
+      clickOnly: race.clickOnly,
+      inputMode: body.inputMode,
       suddenDeath: race.suddenDeath,
       falseStarted: body.falseStarted,
       timedOut: Boolean(body.timedOut),

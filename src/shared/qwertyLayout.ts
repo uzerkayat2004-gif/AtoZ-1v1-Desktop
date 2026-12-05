@@ -101,3 +101,45 @@ export function computeQwertyKeyStates(params: {
   }
   return states;
 }
+
+export type ActiveKeyboardPrankState = {
+  shuffledRows?: readonly (readonly string[])[] | null | undefined;
+  keySwapPair?: readonly [string, string] | null | undefined;
+  mirrored?: boolean | undefined;
+};
+
+/**
+ * Resolves the exact 3-row QWERTY layout shown on screen when Troll pranks
+ * (shuffle, key-swap, and/or mirror) are active.
+ */
+export function resolveEffectiveQwertyRows(prank: ActiveKeyboardPrankState): string[][] {
+  let rows = (prank.shuffledRows ?? QWERTY_ROWS).map((row) => [...row]);
+  if (prank.keySwapPair) {
+    const a = prank.keySwapPair[0].toUpperCase();
+    const b = prank.keySwapPair[1].toUpperCase();
+    rows = rows.map((row) => row.map((ch) => (ch === a ? b : ch === b ? a : ch)));
+  }
+  if (prank.mirrored) {
+    rows = rows.map((row) => [...row].reverse());
+  }
+  return rows;
+}
+
+/**
+ * Maps a physical QWERTY letter press to the letter currently shown at that
+ * physical slot on `displayedRows` so physical keys match the screen layout.
+ */
+export function remapPhysicalKeyForDisplayedRows(
+  physicalLetter: string,
+  displayedRows: readonly (readonly string[])[]
+): string {
+  const upper = physicalLetter.toUpperCase();
+  for (let r = 0; r < QWERTY_ROWS.length; r++) {
+    const stdRow = QWERTY_ROWS[r]!;
+    const col = (stdRow as readonly string[]).indexOf(upper);
+    if (col >= 0) {
+      return displayedRows[r]?.[col]?.toUpperCase() ?? upper;
+    }
+  }
+  return upper;
+}

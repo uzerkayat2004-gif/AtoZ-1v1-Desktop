@@ -188,7 +188,7 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
     runs,
     letterCount: seq.length,
     roundLimitMs,
-    ...(dailyDuel?.mirrored ? { mirrored: true } : {}),
+    ...(dailyDuel?.clickOnly || dailyDuel?.mirrored ? { clickOnly: true, mirrored: true } : {}),
     ...(dailyDuel?.suddenDeath ? { suddenDeath: true } : {}),
     ...(dailyDuel?.handicapEnabled ? { handicapEnabled: true } : {}),
     ...(dailyDuel?.tugOfWar ? { tugOfWar: true } : {}),
@@ -234,6 +234,7 @@ export function validateMatchRoundSubmission(params: {
   falseStarted: boolean;
   timedOut: boolean;
   mistakes?: number | undefined;
+  inputMode?: 'keyboard' | 'pointer' | 'mixed' | undefined;
   nowMs: number;
 }): RoundSubmission {
   const startedAtMs =
@@ -241,12 +242,17 @@ export function validateMatchRoundSubmission(params: {
       ? params.match.roundStartAt
       : Math.max(0, params.nowMs - 60_000);
 
+  const clickOnly = Boolean(
+    params.match.clickOnly || params.match.mirrored || params.match.duelKind === 'mirror-duel'
+  );
   const input: KeyLogValidationInput = {
     keyLog: params.keyLog,
     expectedLength: params.match.sequence.length,
     startedAtMs,
     serverNowMs: params.nowMs,
     falseStarted: params.falseStarted,
+    clickOnly,
+    inputMode: params.inputMode,
     allowIncomplete: params.timedOut || Boolean(params.match.suddenDeath),
     wallClockToleranceMs: 1200,
     mistakeStunMs: undefined,

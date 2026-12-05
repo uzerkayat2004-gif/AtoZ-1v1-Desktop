@@ -1,5 +1,17 @@
 import { LIVE_MATCH_CONFIG } from './config';
 
+export const BOT_READY_DELAY_MIN_MS = 900;
+export const BOT_READY_DELAY_MAX_MS = 2200;
+
+export function pickBotReadyDelayMs(rngValue: number = Math.random()): number {
+  const clamped = Number.isFinite(rngValue)
+    ? Math.min(0.999999, Math.max(0, rngValue))
+    : 0.5;
+  return Math.round(
+    BOT_READY_DELAY_MIN_MS + clamped * (BOT_READY_DELAY_MAX_MS - BOT_READY_DELAY_MIN_MS)
+  );
+}
+
 export type ReadyMatchPhase =
   | 'ready-check'
   | 'countdown'
@@ -12,6 +24,7 @@ export type ReadyCountdownState = {
   status: ReadyMatchPhase;
   playerIds: readonly [string, string];
   readyBy: Record<string, boolean>;
+  botReadyAtByUser?: Record<string, number> | undefined;
   readyDeadlineAt: number;
   roundStartAt: number;
   cancelReason?: string | undefined;
@@ -41,28 +54,52 @@ export function createInitialReadyState(params: {
 
 /**
  * Starts a 30-second inter-round break between rounds of multi-round matches.
- * Bots / async ghosts are marked ready right away; human players tap Ready or auto-start at 30s.
+ * Both humans and bots start unready; bots click Ready after a short random delay,
+ * and break expiry starts the next round automatically.
  */
 export function createInterRoundBreakState(params: {
   playerIds: readonly [string, string];
   botUserIds?: readonly string[] | undefined;
   nowMs: number;
   breakDurationMs?: number | undefined;
+  botReadyDelayMs?: number | undefined;
 }): ReadyCountdownState {
   const breakMs = params.breakDurationMs ?? LIVE_MATCH_CONFIG.interRoundBreakMs;
   const botSet = new Set(params.botUserIds ?? []);
   const readyBy: Record<string, boolean> = {};
+  const botReadyAtByUser: Record<string, number> = {};
   for (const uid of params.playerIds) {
-    readyBy[uid] = botSet.has(uid);
+    readyBy[uid] = false;
+    if (botSet.has(uid)) {
+      const delay = params.botReadyDelayMs ?? pickBotReadyDelayMs();
+      botReadyAtByUser[uid] = params.nowMs + Math.max(0, delay);
+    }
   }
 
   return {
     status: 'round-over',
     playerIds: params.playerIds,
     readyBy,
+    ...(Object.keys(botReadyAtByUser).length > 0 ? { botReadyAtByUser } : {}),
     readyDeadlineAt: params.nowMs + breakMs,
     roundStartAt: 0,
   };
+}
+
+function applyElapsedBotReady(
+  state: ReadyCountdownState,
+  nowMs: number
+): Record<string, boolean> {
+  const bots = state.botReadyAtByUser;
+  if (!bots) return state.readyBy;
+  let updated: Record<string, boolean> | null = null;
+  for (const [botId, readyAt] of Object.entries(bots)) {
+    if (!state.readyBy[botId] && nowMs >= readyAt) {
+      if (!updated) updated = { ...state.readyBy };
+      updated[botId] = true;
+    }
+  }
+  return updated ?? state.readyBy;
 }
 
 export function areAllPlayersReady(
@@ -90,11 +127,13 @@ export function markPlayerReadyInState(params: {
   }
 
   const cdMs = params.countdownMs ?? LIVE_MATCH_CONFIG.readyCountdownMs;
+  const syncedReadyBy = applyElapsedBotReady(state, nowMs);
 
   if (nowMs >= state.readyDeadlineAt) {
     if (state.status === 'ready-check') {
       return {
         ...state,
+        readyBy: syncedReadyBy,
         status: 'cancelled',
         cancelReason: 'ready-timeout',
       };
@@ -103,12 +142,12 @@ export function markPlayerReadyInState(params: {
     return {
       ...state,
       status: 'countdown',
-      readyBy: { ...state.readyBy, [userId]: true },
+      readyBy: { ...syncedReadyBy, [userId]: true },
       roundStartAt: nowMs + cdMs,
     };
   }
 
-  const nextReadyBy = { ...state.readyBy, [userId]: true };
+  const nextReadyBy = { ...syncedReadyBy, [userId]: true };
   if (areAllPlayersReady(state.playerIds, nextReadyBy)) {
     return {
       ...state,
@@ -155,27 +194,29 @@ export function advanceReadyAndCountdownState(params: {
   }
 
   if (state.status === 'round-over') {
+    const syncedReadyBy = applyElapsedBotReady(state, nowMs);
     if (state.roundStartAt > 0) {
       if (nowMs >= state.roundStartAt) {
-        return { ...state, status: 'racing' };
+        return { ...state, readyBy: syncedReadyBy, status: 'racing' };
       }
       if (nowMs >= state.roundStartAt - legacyCountdownMs) {
-        return { ...state, status: 'countdown' };
+        return { ...state, readyBy: syncedReadyBy, status: 'countdown' };
       }
-      return state;
+      return syncedReadyBy !== state.readyBy ? { ...state, readyBy: syncedReadyBy } : state;
     }
 
     if (
-      areAllPlayersReady(state.playerIds, state.readyBy) ||
+      areAllPlayersReady(state.playerIds, syncedReadyBy) ||
       nowMs >= state.readyDeadlineAt
     ) {
       return {
         ...state,
+        readyBy: syncedReadyBy,
         status: 'countdown',
         roundStartAt: nowMs + breakCountdownMs,
       };
     }
-    return state;
+    return syncedReadyBy !== state.readyBy ? { ...state, readyBy: syncedReadyBy } : state;
   }
 
   if (state.status === 'countdown' && state.roundStartAt > 0 && nowMs >= state.roundStartAt) {

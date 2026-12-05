@@ -258,7 +258,12 @@ export type VoiceCategory =
   | 'round_5_lose'
   | 'round_5_draw'
   | 'match_win'
-  | 'match_lose';
+  | 'match_lose'
+  | 'mouse_only_keyboard_off';
+
+export const TO_RECORD_VOICE_CATEGORIES: ReadonlySet<VoiceCategory> = new Set([
+  'mouse_only_keyboard_off',
+]);
 
 export function resolveRoundResultVoiceCategory(
   roundNumber: number,

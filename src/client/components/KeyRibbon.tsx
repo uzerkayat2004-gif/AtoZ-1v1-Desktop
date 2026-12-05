@@ -22,6 +22,7 @@ type KeyRibbonProps = {
   stunRemainingRatio?: number | undefined;
   mirrored?: boolean | undefined;
   blackout?: boolean | undefined;
+  clickOnly?: boolean | undefined;
   hideActiveHighlight?: boolean | undefined;
   showKeyGuide?: boolean | undefined;
   requireShift?: boolean | undefined;
@@ -60,6 +61,7 @@ function PhoneQwertyKeyboard({
   shakeKey: number;
   mirrored?: boolean | undefined;
   blackout?: boolean | undefined;
+  clickOnly?: boolean | undefined;
   hideActiveHighlight?: boolean | undefined;
   showKeyGuide?: boolean | undefined;
   customRows?: string[][] | undefined;
@@ -123,6 +125,7 @@ function PhoneQwertyKeyboard({
                   {...(onLetterPress
                     ? {
                         onPointerDown: (e) => {
+                          if (!e.isPrimary) return;
                           if (e.pointerType === 'mouse' && e.button !== 0) return;
                           e.preventDefault();
                           onLetterPress(letter);
@@ -166,6 +169,7 @@ export function KeyRibbon({
   stunRemainingRatio = 1,
   mirrored = false,
   blackout = false,
+  clickOnly = false,
   hideActiveHighlight = false,
   showKeyGuide = false,
   requireShift = false,
@@ -274,6 +278,7 @@ export function KeyRibbon({
           shakeKey={shakeKey}
           mirrored={mirrored}
           blackout={blackout}
+          clickOnly={clickOnly}
           hideActiveHighlight={hideActiveHighlight}
           showKeyGuide={effectiveGuide}
           customRows={customRows}
