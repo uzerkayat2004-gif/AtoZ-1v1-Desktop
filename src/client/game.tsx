@@ -1,6 +1,6 @@
 import './index.css';
 
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, StrictMode, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Loader2, MessageSquareQuote, Play, RefreshCw, SkipForward, Swords, X } from 'lucide-react';
 import { resolveInitialAppLanding } from '../shared/navigation';
@@ -42,17 +42,9 @@ import type {
   TwistStartResponse,
 } from '../shared/types';
 import { AmbientAlphabetBg } from './components/AmbientAlphabetBg';
-import { BoardsView } from './components/BoardsView';
-import { CountryPickerModal } from './components/CountryPickerModal';
 import { type CreateCustomChallengeSubmitParams } from './components/CreateCustomChallengeModal';
-import { CupCeremonyModal } from './components/CupCeremonyModal';
-import { CustomChallengeViewPanel } from './components/CustomChallengeView';
 import { FeatureExplainerCard } from './components/FeatureExplainerCard';
-import { HowToPlayModal } from './components/HowToPlayModal';
-import { MyChallengesView } from './components/MyChallengesView';
-import { FriendDuelModal, QueueOverlay } from './components/QueueAndFriendModal';
 import { ScreenNavBar } from './components/ScreenNavBar';
-import { SettingsModal } from './components/SettingsModal';
 import { TopAudioControls } from './components/TopAudioControls';
 import { apiClient, syncServerClock } from './engine/apiClient';
 import {
@@ -71,13 +63,46 @@ import {
   type ToastPayload,
 } from './utils/toast';
 import {
-  ArenaView,
   type ArenaSession,
   type CustomChallengeFinishPayload,
   type CustomChallengeStartPayload,
 } from './views/ArenaView';
 import { HomeView, type ShellNavTab } from './views/HomeView';
-import { ResultView, type AnyResultPayload } from './views/ResultView';
+import { type AnyResultPayload } from './views/ResultView';
+
+const ArenaView = lazy(() =>
+  import('./views/ArenaView').then((m) => ({ default: m.ArenaView }))
+);
+const ResultView = lazy(() =>
+  import('./views/ResultView').then((m) => ({ default: m.ResultView }))
+);
+const BoardsView = lazy(() =>
+  import('./components/BoardsView').then((m) => ({ default: m.BoardsView }))
+);
+const CountryPickerModal = lazy(() =>
+  import('./components/CountryPickerModal').then((m) => ({ default: m.CountryPickerModal }))
+);
+const CupCeremonyModal = lazy(() =>
+  import('./components/CupCeremonyModal').then((m) => ({ default: m.CupCeremonyModal }))
+);
+const CustomChallengeViewPanel = lazy(() =>
+  import('./components/CustomChallengeView').then((m) => ({ default: m.CustomChallengeViewPanel }))
+);
+const HowToPlayModal = lazy(() =>
+  import('./components/HowToPlayModal').then((m) => ({ default: m.HowToPlayModal }))
+);
+const MyChallengesView = lazy(() =>
+  import('./components/MyChallengesView').then((m) => ({ default: m.MyChallengesView }))
+);
+const FriendDuelModal = lazy(() =>
+  import('./components/QueueAndFriendModal').then((m) => ({ default: m.FriendDuelModal }))
+);
+const QueueOverlay = lazy(() =>
+  import('./components/QueueAndFriendModal').then((m) => ({ default: m.QueueOverlay }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 
 type ScreenState =
   | { kind: 'home' }
@@ -511,10 +536,7 @@ export function App() {
     };
   }, []);
 
-  // Preload & decode ALL audio upfront on first mount so races never lazy-load
-  useEffect(() => {
-    void soundEngine.preloadAllAudioReady();
-  }, []);
+  // Defer audio preloading until after first user interaction or mode entry so initial first-frame boot is lightweight.
 
   // Trigger Cup Winner / Podium Ceremony once per finished Cup day on first open
   useEffect(() => {
@@ -1869,7 +1891,14 @@ export function App() {
                 compact
               />
             </div>
-            <BoardsView
+            <Suspense
+              fallback={
+                <div className="flex min-h-[240px] items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-accent" />
+                </div>
+              }
+            >
+              <BoardsView
               boards={init.boards}
               cupSummary={init.cupSummary}
               dayKey={init.postDayKey}
@@ -1883,6 +1912,7 @@ export function App() {
               onRefresh={() => void handleRefreshBoards()}
               refreshing={refreshingBoards}
             />
+            </Suspense>
             {init.todayPostUrl && (
               <div className="mx-auto max-w-3xl px-4 pt-3 pb-4 text-center text-xs text-ink-3">
                 Today&apos;s post link:{' '}
@@ -1899,7 +1929,14 @@ export function App() {
         )}
 
         {screen.kind === 'my-challenges' && (
-          <MyChallengesView
+          <Suspense
+            fallback={
+              <div className="flex min-h-dvh items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-accent" />
+              </div>
+            }
+          >
+            <MyChallengesView
             loggedIn={Boolean(init.profile)}
             remainingQuota={customQuota}
             creating={customCreating}
@@ -1920,15 +1957,23 @@ export function App() {
               goBackScreen({ kind: 'home' });
               void refreshInit();
             }}
-            onHome={() => {
-              goHomeScreen();
-              void refreshInit();
-            }}
-          />
+              onHome={() => {
+                goHomeScreen();
+                void refreshInit();
+              }}
+            />
+          </Suspense>
         )}
 
         {screen.kind === 'custom-challenge' && (
-          <CustomChallengeViewPanel
+          <Suspense
+            fallback={
+              <div className="flex min-h-dvh items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-accent" />
+              </div>
+            }
+          >
+            <CustomChallengeViewPanel
             view={screen.view}
             profile={init.profile}
             loggedIn={Boolean(init.profile)}
@@ -1952,6 +1997,7 @@ export function App() {
             onHome={goHomeScreen}
             onRequireLogin={handleRequireLogin}
           />
+          </Suspense>
         )}
 
         {screen.kind === 'custom-challenge-missing' && (
@@ -1984,7 +2030,14 @@ export function App() {
         )}
 
         {screen.kind === 'arena' && (
-          <ArenaView
+          <Suspense
+            fallback={
+              <div className="flex min-h-dvh items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-accent" />
+              </div>
+            }
+          >
+            <ArenaView
             session={screen.session}
             settings={settings}
             theme={theme}
@@ -2038,6 +2091,7 @@ export function App() {
               void refreshInit();
             }}
           />
+          </Suspense>
         )}
 
         {screen.kind === 'result' && (
@@ -2073,7 +2127,14 @@ export function App() {
               />
             </div>
             <div className="flex-1">
-              <ResultView
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-accent" />
+                  </div>
+                }
+              >
+                <ResultView
                 key={resultSeq}
                 result={screen.payload}
                 theme={theme}
@@ -2157,6 +2218,7 @@ export function App() {
                   void refreshInit();
                 }}
               />
+              </Suspense>
             </div>
           </div>
         )}
@@ -2164,43 +2226,49 @@ export function App() {
 
       {init.profile && (
         <>
-          <QueueOverlay
-            queue={activeQueue}
-            userId={init.profile.userId}
-            challengeName={activeQueue === 'ranked' ? 'Ranked Best of 3' : init.daily.duel.name}
-            onMatched={(m) => void handleLiveMatchFound(m)}
-            onCancel={() => setActiveQueue(null)}
-            onHome={goHomeScreen}
-          />
+          <Suspense fallback={null}>
+            {Boolean(activeQueue) && (
+              <QueueOverlay
+                queue={activeQueue}
+                userId={init.profile.userId}
+                challengeName={activeQueue === 'ranked' ? 'Ranked Best of 3' : init.daily.duel.name}
+                onMatched={(m) => void handleLiveMatchFound(m)}
+                onCancel={() => setActiveQueue(null)}
+                onHome={goHomeScreen}
+              />
+            )}
 
-          <FriendDuelModal
-            open={showFriendDialog}
-            userId={init.profile.userId}
-            initialJoinCode={sharedRoomCode}
-            autoCreate={autoCreateFriendRoom}
-            todayPostUrl={init.todayPostUrl}
-            onMatched={(m) => {
-              setAutoCreateFriendRoom(false);
-              void handleLiveMatchFound(m);
-            }}
-            onRecordGhostForRoom={(room: FriendRoom) => {
-              setAutoCreateFriendRoom(false);
-              void startFriendGhostRace(
-                {
-                  code: room.code,
-                  friendName: 'Friend',
-                  sequenceMode: room.sequenceMode,
-                },
-                'record'
-              );
-            }}
-            onClose={() => {
-              setFriendOpen(false);
-              setAutoCreateFriendRoom(false);
-              setSharedRoomCode(undefined);
-            }}
-            onHome={goHomeScreen}
-          />
+            {showFriendDialog && (
+              <FriendDuelModal
+                open={showFriendDialog}
+                userId={init.profile.userId}
+                initialJoinCode={sharedRoomCode}
+                autoCreate={autoCreateFriendRoom}
+                todayPostUrl={init.todayPostUrl}
+                onMatched={(m) => {
+                  setAutoCreateFriendRoom(false);
+                  void handleLiveMatchFound(m);
+                }}
+                onRecordGhostForRoom={(room: FriendRoom) => {
+                  setAutoCreateFriendRoom(false);
+                  void startFriendGhostRace(
+                    {
+                      code: room.code,
+                      friendName: 'Friend',
+                      sequenceMode: room.sequenceMode,
+                    },
+                    'record'
+                  );
+                }}
+                onClose={() => {
+                  setFriendOpen(false);
+                  setAutoCreateFriendRoom(false);
+                  setSharedRoomCode(undefined);
+                }}
+                onHome={goHomeScreen}
+              />
+            )}
+          </Suspense>
 
           {offlineFriendOffer && (
             <div
@@ -2257,25 +2325,29 @@ export function App() {
             </div>
           )}
 
-          <CountryPickerModal
-            open={countryPickerOpen}
-            profile={init.profile}
-            onSaved={(updatedProfile, updatedStanding) => {
-              setInit((prev) =>
-                prev ? { ...prev, profile: updatedProfile, rankedStanding: updatedStanding } : prev
-              );
-              setCountryPickerOpen(false);
-              if (pendingRankedQueue) {
-                setPendingRankedQueue(false);
-                setActiveQueue('ranked');
-              }
-            }}
-            onClose={() => {
-              setCountryPickerOpen(false);
-              setPendingRankedQueue(false);
-            }}
-            onHome={goHomeScreen}
-          />
+          {countryPickerOpen && (
+            <Suspense fallback={null}>
+              <CountryPickerModal
+                open={countryPickerOpen}
+                profile={init.profile}
+                onSaved={(updatedProfile, updatedStanding) => {
+                  setInit((prev) =>
+                    prev ? { ...prev, profile: updatedProfile, rankedStanding: updatedStanding } : prev
+                  );
+                  setCountryPickerOpen(false);
+                  if (pendingRankedQueue) {
+                    setPendingRankedQueue(false);
+                    setActiveQueue('ranked');
+                  }
+                }}
+                onClose={() => {
+                  setCountryPickerOpen(false);
+                  setPendingRankedQueue(false);
+                }}
+                onHome={goHomeScreen}
+              />
+            </Suspense>
+          )}
         </>
       )}
 
@@ -2288,63 +2360,75 @@ export function App() {
         onDismiss={handleDismissFeatureExplainer}
       />
 
-      <CupCeremonyModal
-        open={Boolean(cupCeremony)}
-        dayKey={cupCeremony?.dayKey ?? init.postDayKey}
-        outcome={cupCeremony?.outcome ?? null}
-        profile={init.profile}
-        audioProfile={audioProfile}
-        todayPostUrl={init.todayPostUrl}
-        onClose={() => setCupCeremony(null)}
-        onHome={goHomeScreen}
-      />
+      {Boolean(cupCeremony) && (
+        <Suspense fallback={null}>
+          <CupCeremonyModal
+            open={Boolean(cupCeremony)}
+            dayKey={cupCeremony?.dayKey ?? init.postDayKey}
+            outcome={cupCeremony?.outcome ?? null}
+            profile={init.profile}
+            audioProfile={audioProfile}
+            todayPostUrl={init.todayPostUrl}
+            onClose={() => setCupCeremony(null)}
+            onHome={goHomeScreen}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onHome={goHomeScreen}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        audioProfile={audioProfile}
-        onChangeAudio={setAudioProfile}
-        settings={settings}
-        onUpdateSetting={handleUpdateSetting}
-        onSelectMusicTrack={handleSelectMusicTrack}
-        profile={init.profile}
-        onUpdatePlayerName={handleUpdatePlayerName}
-        onOpenCountryPicker={() => setCountryPickerOpen(true)}
-        onToggleShowRankFlair={(next) => {
-          setInit((prev) =>
-            prev?.profile
-              ? { ...prev, profile: { ...prev.profile, showRankFlair: next } }
-              : prev
-          );
-          void apiClient
-            .updatePreferences({ showRankFlair: next })
-            .then((res) => {
-              if (res.profile) {
-                setInit((prev) => (prev ? { ...prev, profile: res.profile } : prev));
-              }
-            })
-            .catch(() => showToast('Failed to update flair preference.'));
-        }}
-        onToggleChallengeLeadAlerts={(next) => {
-          setInit((prev) =>
-            prev?.profile
-              ? { ...prev, profile: { ...prev.profile, challengeLeadAlerts: next } }
-              : prev
-          );
-          void apiClient
-            .updatePreferences({ challengeLeadAlerts: next })
-            .then((res) => {
-              if (res.profile) {
-                setInit((prev) => (prev ? { ...prev, profile: res.profile } : prev));
-              }
-            })
-            .catch(() => showToast('Failed to update challenge alert preference.'));
-        }}
-      />
-      <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            onHome={goHomeScreen}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            audioProfile={audioProfile}
+            onChangeAudio={setAudioProfile}
+            settings={settings}
+            onUpdateSetting={handleUpdateSetting}
+            onSelectMusicTrack={handleSelectMusicTrack}
+            profile={init.profile}
+            onUpdatePlayerName={handleUpdatePlayerName}
+            onOpenCountryPicker={() => setCountryPickerOpen(true)}
+            onToggleShowRankFlair={(next) => {
+              setInit((prev) =>
+                prev?.profile
+                  ? { ...prev, profile: { ...prev.profile, showRankFlair: next } }
+                  : prev
+              );
+              void apiClient
+                .updatePreferences({ showRankFlair: next })
+                .then((res) => {
+                  if (res.profile) {
+                    setInit((prev) => (prev ? { ...prev, profile: res.profile } : prev));
+                  }
+                })
+                .catch(() => showToast('Failed to update flair preference.'));
+            }}
+            onToggleChallengeLeadAlerts={(next) => {
+              setInit((prev) =>
+                prev?.profile
+                  ? { ...prev, profile: { ...prev.profile, challengeLeadAlerts: next } }
+                  : prev
+              );
+              void apiClient
+                .updatePreferences({ challengeLeadAlerts: next })
+                .then((res) => {
+                  if (res.profile) {
+                    setInit((prev) => (prev ? { ...prev, profile: res.profile } : prev));
+                  }
+                })
+                .catch(() => showToast('Failed to update challenge alert preference.'));
+            }}
+          />
+        </Suspense>
+      )}
+      {howToPlayOpen && (
+        <Suspense fallback={null}>
+          <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />
+        </Suspense>
+      )}
 
       {touchOnlyNotice && !touchNoticeDismissed && (
         <div

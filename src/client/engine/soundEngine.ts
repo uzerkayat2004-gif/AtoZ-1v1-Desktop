@@ -21,7 +21,7 @@ import {
 import { getRuleById } from '../../shared/rules';
 import { getFriendTauntById } from '../../shared/taunts';
 import type { AudioProfile, GameSettings, TierName } from '../../shared/types';
-import { isSkippedLegacyVoiceId } from '../../shared/voiceCatalog';
+import { isSkippedLegacyVoiceId } from '../../shared/voiceSkipList';
 import {
   getDailyAnnouncerForDay,
   resolveRoundResultVoiceCategory,
@@ -530,12 +530,15 @@ export class SoundEngine {
       }
       this.sfxPreloading = true;
       this.musicPreloading = true;
-      this.voicePreloading = true;
-      await Promise.all([
+      // Load lightweight SFX + result stings first so the START button is never
+      // blocked behind multi-megabyte voice sprites; voices stream lazily in parallel.
+      const fastReady = Promise.all([
         this.preloadAllSfx(ctx),
         this.preloadAllMusic(ctx),
-        this.preloadAllVoices(ctx),
       ]);
+      this.voicePreloading = true;
+      void this.preloadAllVoices(ctx);
+      await fastReady;
       this.markAudioReady();
       return true;
     })().catch(() => {
@@ -854,12 +857,7 @@ export class SoundEngine {
     const entries = await this.ensureVoiceManifestLoaded();
     const avail = entries.filter((e) => e.available);
     const hasCharacterTags = avail.some((e) => Boolean(e.characterId));
-    const priorityChars = new Set<VoiceCharacterId>([
-      this.activeAnnouncerId,
-      'aura9',
-      'gremlin',
-      'friend',
-    ]);
+    const priorityChars = new Set<VoiceCharacterId>([this.activeAnnouncerId]);
 
     // Deduplicate audio sprite files and preload today's announcer + Boss + Gremlin immediately
     const uniqueFiles = new Map<string, boolean>();

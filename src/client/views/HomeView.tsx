@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -48,11 +48,18 @@ import type {
   ThemeMode,
 } from '../../shared/types';
 import { AvatarCircle } from '../components/AvatarBadge';
-import { BoardsView } from '../components/BoardsView';
-import { CareerView } from '../components/CareerView';
 import { CountryFlag } from '../components/CountryFlag';
-import { CupView } from '../components/CupView';
 import { Logo } from '../components/Logo';
+
+const BoardsView = lazy(() =>
+  import('../components/BoardsView').then((m) => ({ default: m.BoardsView }))
+);
+const CareerView = lazy(() =>
+  import('../components/CareerView').then((m) => ({ default: m.CareerView }))
+);
+const CupView = lazy(() =>
+  import('../components/CupView').then((m) => ({ default: m.CupView }))
+);
 import { ScreenNavBar } from '../components/ScreenNavBar';
 import { TierBadge } from '../components/TierBadge';
 import { TopAudioControls } from '../components/TopAudioControls';
@@ -1810,52 +1817,58 @@ export function HomeView({
 
         {/* TAB 3: DAILY CUP */}
         {activeTab === 'cup' && (
-          <CupView
-            cup={cup}
-            loading={cupLoading}
-            joining={cupJoining}
-            startingMatch={cupStartingMatch}
-            profile={profile}
-            loggedIn={loggedIn}
-            postNumber={daily.postNumber}
-            todayPostUrl={init.todayPostUrl}
-            theme={theme}
-            onRefresh={onRefreshCup}
-            onJoinCup={onJoinCup}
-            onPlayMatch={onPlayCupMatch}
-            onRequireLogin={onRequireLogin}
-            onExplain={() => onReplayFeatureExplainer('cup')}
-          />
+          <Suspense fallback={null}>
+            <CupView
+              cup={cup}
+              loading={cupLoading}
+              joining={cupJoining}
+              startingMatch={cupStartingMatch}
+              profile={profile}
+              loggedIn={loggedIn}
+              postNumber={daily.postNumber}
+              todayPostUrl={init.todayPostUrl}
+              theme={theme}
+              onRefresh={onRefreshCup}
+              onJoinCup={onJoinCup}
+              onPlayMatch={onPlayCupMatch}
+              onRequireLogin={onRequireLogin}
+              onExplain={() => onReplayFeatureExplainer('cup')}
+            />
+          </Suspense>
         )}
 
         {/* TAB 4: RANKINGS */}
         {activeTab === 'rankings' && (
-          <BoardsView
-            boards={init.boards}
-            cupSummary={cupSummary}
-            dayKey={init.postDayKey}
-            profile={profile}
-            rankedStanding={rankedStanding}
-            onRefresh={onRefreshBoards}
-            refreshing={refreshingBoards}
-            onExplain={() => onReplayFeatureExplainer('rankings')}
-          />
+          <Suspense fallback={null}>
+            <BoardsView
+              boards={init.boards}
+              cupSummary={cupSummary}
+              dayKey={init.postDayKey}
+              profile={profile}
+              rankedStanding={rankedStanding}
+              onRefresh={onRefreshBoards}
+              refreshing={refreshingBoards}
+              onExplain={() => onReplayFeatureExplainer('rankings')}
+            />
+          </Suspense>
         )}
 
         {/* TAB 5: CAREER */}
         {activeTab === 'career' && (
           profile ? (
-            <CareerView
-              profile={profile}
-              rankedStanding={rankedStanding}
-              soloStatus={soloStatus}
-              postNumber={daily.postNumber}
-              todayPostUrl={init.todayPostUrl}
-              theme={theme}
-              onOpenCountryPicker={onOpenCountryPicker}
-              onOpenMyChallenges={onOpenMyChallenges}
-              onExplain={() => onReplayFeatureExplainer('career')}
-            />
+            <Suspense fallback={null}>
+              <CareerView
+                profile={profile}
+                rankedStanding={rankedStanding}
+                soloStatus={soloStatus}
+                postNumber={daily.postNumber}
+                todayPostUrl={init.todayPostUrl}
+                theme={theme}
+                onOpenCountryPicker={onOpenCountryPicker}
+                onOpenMyChallenges={onOpenMyChallenges}
+                onExplain={() => onReplayFeatureExplainer('career')}
+              />
+            </Suspense>
           ) : (
             <div className="mx-auto max-w-md space-y-3 py-6 text-center">
               <button
