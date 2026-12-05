@@ -1,0 +1,44 @@
+{
+  "$schema": "https://opengame.io/schema/opengame.json",
+  "title": "AtoZ 1v1",
+  "tagline": "Fast keyboard sprints and private 1v1 alphabet duels.",
+  "description": "Type A to Z faster than the clock, bots, daily challenges, chaos twists, and friends in a crisp desktop keyboard speedrun arena.",
+  "genre": "racing-sports",
+  "kind": "game",
+  "players": {
+    "mode": "private",
+    "min": 1,
+    "max": 2
+  },
+  "build": {
+    "command": "npm run build",
+    "output": "dist"
+  },
+  "controls": [
+    "keyboard",
+    "mouse"
+  ],
+  "requires": {
+    "desktopOnly": true
+  },
+  "leaderboards": [
+    {
+      "key": "solo_sprint",
+      "order": "asc",
+      "label": "Solo Sprint",
+      "scoreLabel": "Time",
+      "format": "duration_ms",
+      "min": 1500,
+      "max": 60000
+    },
+    {
+      "key": "daily_solo",
+      "order": "asc",
+      "label": "Daily Challenge",
+      "scoreLabel": "Time",
+      "format": "duration_ms",
+      "min": 1500,
+      "max": 120000
+    }
+  ]
+}

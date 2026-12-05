@@ -21,6 +21,7 @@ import {
 import { getRuleById } from '../../shared/rules';
 import { getFriendTauntById } from '../../shared/taunts';
 import type { AudioProfile, GameSettings, TierName } from '../../shared/types';
+import { isSkippedLegacyVoiceId } from '../../shared/voiceCatalog';
 import {
   getDailyAnnouncerForDay,
   resolveRoundResultVoiceCategory,
@@ -1734,10 +1735,12 @@ export class SoundEngine {
           }
           const json = (await res.json()) as { entries?: VoiceManifestEntry[] };
           this.voiceManifest = Array.isArray(json.entries)
-            ? json.entries.map((entry) => ({
-                ...entry,
-                file: entry.file.replace(/^\/+/, ''),
-              }))
+            ? json.entries
+                .filter((entry) => !isSkippedLegacyVoiceId(entry.id))
+                .map((entry) => ({
+                  ...entry,
+                  file: entry.file.replace(/^\/+/, ''),
+                }))
             : [];
         })
         .catch((err) => {
@@ -1917,7 +1920,7 @@ export class SoundEngine {
   /**
    * Section 5: Plays a pre-generated Friend Trash Talk line from the `friend` sprite.
    * Respects the opponent's one-tap "Mute trash talk" toggle in localStorage.
-   * Displays `u/{senderUsername} says: "{line}"` with optional text-only customNote underneath.
+   * Displays `{senderUsername} says: "{line}"` with optional text-only customNote underneath.
    */
   async playFriendTauntById(
     tauntId: string,
@@ -1938,7 +1941,7 @@ export class SoundEngine {
       };
     }
 
-    const caption = `u/${senderUsername} says: "${taunt.text}"`;
+    const caption = `${senderUsername} says: "${taunt.text}"`;
     const note = customNote?.trim() || undefined;
     return this.playVoiceLine(taunt.category, {
       characterIdOverride: 'friend',
