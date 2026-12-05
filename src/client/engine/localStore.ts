@@ -69,7 +69,12 @@ import {
   normalizeChallengeJoinCode,
 } from '../../shared/shareLinks';
 import { sanitizeFriendTauntConfig } from '../../shared/taunts';
-import { pickBotReadyDelayMs } from '../../shared/readyStateMachine';
+import {
+  advanceReadyAndCountdownState,
+  markPlayerPresenceInState,
+  markPlayerReadyInState,
+  pickBotReadyDelayMs,
+} from '../../shared/readyStateMachine';
 import {
   buildGremlinGhost,
   computeGremlinTargetMs,
@@ -280,9 +285,11 @@ const localFriendRooms = new Map<string, FriendRoom>();
 let queueState: {
   queue: QueueType | null;
   joinedAt: number;
+  away: boolean;
 } = {
   queue: null,
   joinedAt: 0,
+  away: false,
 };
 
 let pendingMatchId: string | null = null;
@@ -301,6 +308,8 @@ function cloneMatchSnapshot(match: MatchState): MatchState {
     lastProgressAt: { ...match.lastProgressAt },
     lastHeartbeatAt: { ...match.lastHeartbeatAt },
     roundHistory: [...match.roundHistory],
+    ...(match.awayBy ? { awayBy: { ...match.awayBy } } : {}),
+    ...(match.requeueUserIds ? { requeueUserIds: [...match.requeueUserIds] } : {}),
     ...(match.botReadyAt ? { botReadyAt: { ...match.botReadyAt } } : {}),
   };
 }
@@ -968,6 +977,7 @@ function buildBotMatchVsPlayer(params: {
   sequenceMode: SequenceMode;
   seriesFormat: SeriesFormat;
   taunts?: FriendTauntConfig | undefined;
+  away?: boolean | undefined;
 }): MatchState {
   const { profile } = params.state;
   const preset = pickRivalForElo(profile.rating);
@@ -1004,6 +1014,8 @@ function buildBotMatchVsPlayer(params: {
     seed: `${matchId}:r1`,
   });
 
+  const now = Date.now();
+  const isAway = Boolean(params.away);
   const match: MatchState = {
     matchId,
     ruleId: rule?.ruleId ?? `local:${params.mode}`,
@@ -1028,31 +1040,37 @@ function buildBotMatchVsPlayer(params: {
     ...(rule?.pressureShrink ? { pressureShrink: true } : {}),
     ...(rule?.mixedBo7 ? { mixedBo7: true } : {}),
     taunts: params.taunts,
-    status: 'countdown',
+    status: isAway ? 'ready-check' : 'countdown',
     players: [selfParticipant, botParticipant],
     playerIds: [selfParticipant.userId, botParticipant.userId],
     readyBy: {
-      [selfParticipant.userId]: true,
+      [selfParticipant.userId]: !isAway,
       [botParticipant.userId]: true,
     },
-    readyDeadlineAt: Date.now() + LIVE_MATCH_CONFIG.readyTimeoutMs,
+    ...(isAway
+      ? {
+          awayBy: { [selfParticipant.userId]: true },
+          awayDeadlineAt: now + LIVE_MATCH_CONFIG.awayCancelMs,
+        }
+      : {}),
+    readyDeadlineAt: now + (isAway ? LIVE_MATCH_CONFIG.awayCancelMs : LIVE_MATCH_CONFIG.readyTimeoutMs),
     scores: {
       [selfParticipant.userId]: 0,
       [botParticipant.userId]: 0,
     },
     currentRound: 1,
-    roundStartAt: Date.now() + LIVE_MATCH_CONFIG.countdownMs,
+    roundStartAt: isAway ? 0 : now + LIVE_MATCH_CONFIG.countdownMs,
     roundSeed: `${matchId}:r1`,
     sequence: seq,
     submissions: {},
     roundHistory: [],
     winnerUserId: null,
     botSchedules: { 1: botSched1 },
-    lastHeartbeatAt: { [selfParticipant.userId]: Date.now() },
+    lastHeartbeatAt: { [selfParticipant.userId]: now },
     lastProgressAt: {},
     lastProgressIndex: { [selfParticipant.userId]: 0, [botParticipant.userId]: 0 },
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
 
   activeMatches.set(matchId, match);
@@ -1489,14 +1507,27 @@ export const localStore = {
     };
   },
 
-  async joinQueue(queue: QueueType): Promise<QueueStatusResponse> {
-    queueState = { queue, joinedAt: Date.now() };
-    return { status: 'queued', queue, waitedMs: 0 };
+  async joinQueue(
+    queue: QueueType,
+    opts?: { away?: boolean | undefined }
+  ): Promise<QueueStatusResponse> {
+    const now = Date.now();
+    const preservedJoinedAt = queueState.queue === queue ? queueState.joinedAt : now;
+    queueState = {
+      queue,
+      joinedAt: preservedJoinedAt,
+      away: Boolean(opts?.away),
+    };
+    const waitedMs = Math.max(0, now - preservedJoinedAt);
+    return { status: waitedMs >= 4500 ? 'bot-available' : 'queued', queue, waitedMs };
   },
 
-  async getQueueStatus(): Promise<QueueStatusResponse> {
+  async getQueueStatus(opts?: { away?: boolean | undefined }): Promise<QueueStatusResponse> {
     if (!queueState.queue) {
       return { status: 'idle', queue: null, waitedMs: 0 };
+    }
+    if (typeof opts?.away === 'boolean') {
+      queueState.away = opts.away;
     }
     const waitedMs = Date.now() - queueState.joinedAt;
     if (waitedMs >= MATCHMAKING_CONFIG.botFallbackWaitMs) {
@@ -1510,8 +1541,9 @@ export const localStore = {
         unrankedBotFallback: true,
         sequenceMode: 'classic',
         seriesFormat: 3,
+        away: queueState.away,
       });
-      queueState = { queue: null, joinedAt: 0 };
+      queueState = { queue: null, joinedAt: 0, away: false };
       pendingMatchId = match.matchId;
       return {
         status: 'matched',
@@ -1531,7 +1563,7 @@ export const localStore = {
     const state = loadPersistedState();
     const dayKey = getUtcDayKey();
     const queue = queueState.queue ?? 'ranked';
-    queueState = { queue: null, joinedAt: 0 };
+    queueState = { queue: null, joinedAt: 0, away: false };
     const match = buildBotMatchVsPlayer({
       state,
       dayKey,
@@ -1540,13 +1572,14 @@ export const localStore = {
       unrankedBotFallback: true,
       sequenceMode: 'classic',
       seriesFormat: 3,
+      away: false,
     });
     pendingMatchId = match.matchId;
     return { match };
   },
 
   async leaveQueue(): Promise<{ ok: boolean }> {
-    queueState = { queue: null, joinedAt: 0 };
+    queueState = { queue: null, joinedAt: 0, away: false };
     return { ok: true };
   },
 
@@ -1609,21 +1642,34 @@ export const localStore = {
     const match = activeMatches.get(matchId);
     if (!match) throw new Error('Match session expired.');
     const now = Date.now();
-    if (match.status === 'round-over') {
-      for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
-        if (!match.readyBy[botId] && now >= readyAt) {
-          match.readyBy[botId] = true;
+    if (match.status === 'ready-check' || match.status === 'round-over' || match.status === 'countdown') {
+      const next = advanceReadyAndCountdownState({
+        state: {
+          status: match.status,
+          playerIds: match.playerIds,
+          readyBy: match.readyBy,
+          awayBy: match.awayBy,
+          awayDeadlineAt: match.awayDeadlineAt,
+          botReadyAtByUser: match.botReadyAt,
+          readyDeadlineAt: match.readyDeadlineAt,
+          roundStartAt: match.roundStartAt,
+        },
+        nowMs: now,
+        countdownMs: match.players.some((p) => p.isBot)
+          ? LIVE_MATCH_CONFIG.countdownMs
+          : LIVE_MATCH_CONFIG.readyCountdownMs,
+      });
+      if (next.status !== match.status || next.readyBy !== match.readyBy || next.roundStartAt !== match.roundStartAt) {
+        match.status = next.status;
+        match.readyBy = next.readyBy;
+        match.roundStartAt = next.roundStartAt;
+        if (next.status === 'cancelled') {
+          match.winnerUserId = null;
+          match.reason = next.cancelReason ?? 'away-timeout';
+          pendingMatchId = null;
         }
-      }
-      const allReady = match.playerIds.every((id) => Boolean(match.readyBy[id]));
-      if (allReady || (match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt)) {
-        match.status = 'countdown';
-        match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
         match.updatedAt = now;
       }
-    } else if (match.status === 'countdown' && match.roundStartAt > 0 && now >= match.roundStartAt) {
-      match.status = 'racing';
-      match.updatedAt = now;
     }
     return { match: cloneMatchSnapshot(match), serverNow: now };
   },
@@ -1807,17 +1853,70 @@ export const localStore = {
     if (!match) throw new Error('Match session expired.');
     const now = Date.now();
     const selfId = resolveCurrentPlayerId();
-    match.readyBy[selfId] = true;
-    for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
-      if (!match.readyBy[botId] && now >= readyAt) {
-        match.readyBy[botId] = true;
-      }
+    const next = markPlayerReadyInState({
+      state: {
+        status: match.status,
+        playerIds: match.playerIds,
+        readyBy: match.readyBy,
+        awayBy: match.awayBy,
+        awayDeadlineAt: match.awayDeadlineAt,
+        botReadyAtByUser: match.botReadyAt,
+        readyDeadlineAt: match.readyDeadlineAt,
+        roundStartAt: match.roundStartAt,
+      },
+      userId: selfId,
+      nowMs: now,
+      countdownMs: match.players.some((p) => p.isBot)
+        ? LIVE_MATCH_CONFIG.countdownMs
+        : LIVE_MATCH_CONFIG.readyCountdownMs,
+    });
+    match.status = next.status;
+    match.readyBy = next.readyBy;
+    match.awayBy = next.awayBy;
+    match.awayDeadlineAt = next.awayDeadlineAt;
+    match.roundStartAt = next.roundStartAt;
+    if (next.status === 'cancelled') {
+      match.winnerUserId = null;
+      match.reason = next.cancelReason ?? 'ready-timeout';
+      pendingMatchId = null;
     }
-    const allReady = match.playerIds.every((id) => Boolean(match.readyBy[id]));
-    if (allReady || (match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt)) {
-      match.status = 'countdown';
-      match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
-    }
+    match.updatedAt = now;
+    return { match: cloneMatchSnapshot(match), serverNow: now };
+  },
+
+  async setMatchPresence(
+    matchId: string,
+    hidden: boolean
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    const match = activeMatches.get(matchId);
+    if (!match) throw new Error('Match session expired.');
+    const now = Date.now();
+    const selfId = resolveCurrentPlayerId();
+    const next = markPlayerPresenceInState({
+      state: {
+        status: match.status,
+        playerIds: match.playerIds,
+        readyBy: match.readyBy,
+        awayBy: match.awayBy,
+        awayDeadlineAt: match.awayDeadlineAt,
+        botReadyAtByUser: match.botReadyAt,
+        readyDeadlineAt: match.readyDeadlineAt,
+        roundStartAt: match.roundStartAt,
+      },
+      userId: selfId,
+      hidden,
+      botUserIds: match.players.filter((p) => p.isBot).map((p) => p.userId),
+      nowMs: now,
+      countdownMs: match.players.some((p) => p.isBot)
+        ? LIVE_MATCH_CONFIG.countdownMs
+        : LIVE_MATCH_CONFIG.readyCountdownMs,
+    });
+    match.status = next.status;
+    match.readyBy = next.readyBy;
+    match.awayBy = next.awayBy;
+    match.awayDeadlineAt = next.awayDeadlineAt;
+    match.readyDeadlineAt = next.readyDeadlineAt;
+    match.roundStartAt = next.roundStartAt;
     match.updatedAt = now;
     return { match: cloneMatchSnapshot(match), serverNow: now };
   },

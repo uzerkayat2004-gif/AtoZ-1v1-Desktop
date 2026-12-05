@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../src/shared/config';
-import { pickBotReadyDelayMs } from '../../src/shared/readyStateMachine';
+import { pickBotReadyDelayMs, markPlayerPresenceInState, markPlayerReadyInState } from '../../src/shared/readyStateMachine';
 import { generateSmartBotRoundSchedule } from '../../src/shared/bots';
 import type {
   KeyLogEntry,
@@ -85,8 +85,14 @@ export class MatchDO extends DurableObject<Env> {
 
   private async scheduleNextAlarm(match: MatchState): Promise<void> {
     if (match.status === 'finished' || match.status === 'cancelled') return;
-    if (match.status === 'ready-check' && match.readyDeadlineAt > 0) {
-      await this.ctx.storage.setAlarm(match.readyDeadlineAt);
+    if (match.status === 'ready-check') {
+      const deadline =
+        match.awayDeadlineAt && match.awayDeadlineAt > 0
+          ? Math.min(match.readyDeadlineAt, match.awayDeadlineAt)
+          : match.readyDeadlineAt;
+      if (deadline > 0) {
+        await this.ctx.storage.setAlarm(deadline);
+      }
       return;
     }
     if (match.status === 'round-over') {
@@ -225,25 +231,51 @@ export class MatchDO extends DurableObject<Env> {
     return true;
   }
 
+  private async requeuePresentPlayersAfterAwayCancel(match: MatchState): Promise<void> {
+    if (match.queueOrigin !== 'ranked' && match.queueOrigin !== 'duel-daily') return;
+    const reqIds = match.requeueUserIds ?? [];
+    if (reqIds.length === 0) return;
+    const mmStub = this.env.MATCHMAKER.get(this.env.MATCHMAKER.idFromName('global'));
+    for (const p of match.players) {
+      if (p.isBot || !reqIds.includes(p.userId)) continue;
+      await mmStub
+        .fetch('http://do/requeue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queue: match.queueOrigin, participant: p }),
+        })
+        .catch(() => undefined);
+    }
+  }
+
   private async advanceTimersIfDue(match: MatchState): Promise<boolean> {
     const now = Date.now();
-    if (match.status === 'ready-check' && match.readyDeadlineAt > 0 && now >= match.readyDeadlineAt) {
-      const [p1, p2] = match.players;
-      const r1 = Boolean(match.readyBy[p1.userId]);
-      const r2 = Boolean(match.readyBy[p2.userId]);
-      if (r1 && !r2) {
-        match.status = 'finished';
-        match.winnerUserId = p1.userId;
-        match.reason = 'Opponent did not ready up';
-      } else if (r2 && !r1) {
-        match.status = 'finished';
-        match.winnerUserId = p2.userId;
-        match.reason = 'Opponent did not ready up';
-      } else {
-        match.status = 'cancelled';
-        match.reason = 'Ready check expired';
+    const readyCheckDeadline =
+      match.awayDeadlineAt && match.awayDeadlineAt > 0
+        ? Math.min(match.readyDeadlineAt, match.awayDeadlineAt)
+        : match.readyDeadlineAt;
+    if (match.status === 'ready-check' && readyCheckDeadline > 0 && now >= readyCheckDeadline) {
+      const anyAway = match.players.some((p) => !p.isBot && Boolean(match.awayBy?.[p.userId]));
+      const hadAwayTimeout = anyAway || Boolean(match.awayDeadlineAt && now >= match.awayDeadlineAt);
+      const presentHumans = match.players
+        .filter((p) => !p.isBot && !match.awayBy?.[p.userId] && Boolean(match.readyBy[p.userId]))
+        .map((p) => p.userId);
+      const nonAwayHumans =
+        presentHumans.length > 0
+          ? presentHumans
+          : match.players
+              .filter((p) => !p.isBot && !match.awayBy?.[p.userId])
+              .map((p) => p.userId);
+
+      // Fair cancel during ready-check: no win/loss/Elo penalty for either player, requeue present human.
+      match.status = 'cancelled';
+      match.winnerUserId = null;
+      match.reason = hadAwayTimeout ? 'away-timeout' : 'Ready check expired';
+      if (nonAwayHumans.length > 0 && !match.players.every((p) => p.isBot || match.awayBy?.[p.userId])) {
+        match.requeueUserIds = nonAwayHumans;
       }
       await this.saveMatch(match);
+      await this.requeuePresentPlayersAfterAwayCancel(match);
       this.broadcast({ type: 'match', match, serverNow: now });
       return true;
     }
@@ -544,19 +576,70 @@ export class MatchDO extends DurableObject<Env> {
       return internalJson({ match, serverNow: Date.now() });
     }
 
+    if (url.pathname === '/presence' && request.method === 'POST') {
+      const parsed = await readBoundedJson<{ hidden?: boolean }>(request, 512);
+      if (!parsed.ok) return internalJson({ error: parsed.error }, parsed.status);
+      const now = Date.now();
+      const hidden = Boolean(parsed.data.hidden);
+      const next = markPlayerPresenceInState({
+        state: {
+          status: match.status,
+          playerIds: match.playerIds,
+          readyBy: match.readyBy,
+          awayBy: match.awayBy,
+          awayDeadlineAt: match.awayDeadlineAt,
+          botReadyAtByUser: match.botReadyAt,
+          readyDeadlineAt: match.readyDeadlineAt,
+          roundStartAt: match.roundStartAt,
+        },
+        userId: callerId,
+        hidden,
+        botUserIds: match.players.filter((p) => p.isBot).map((p) => p.userId),
+        nowMs: now,
+        countdownMs: match.players.some((p) => p.isBot)
+          ? LIVE_MATCH_CONFIG.countdownMs
+          : LIVE_MATCH_CONFIG.readyCountdownMs,
+      });
+      match.status = next.status;
+      match.readyBy = next.readyBy;
+      match.awayBy = next.awayBy;
+      match.awayDeadlineAt = next.awayDeadlineAt;
+      match.readyDeadlineAt = next.readyDeadlineAt;
+      match.roundStartAt = next.roundStartAt;
+      await this.saveMatch(match);
+      await this.scheduleNextAlarm(match);
+      this.broadcast({ type: 'match', match, serverNow: now });
+      return internalJson({ match, serverNow: now });
+    }
+
     if (url.pathname === '/ready' && request.method === 'POST') {
       const now = Date.now();
       if (match.status === 'ready-check' || match.status === 'round-over') {
-        match.readyBy[callerId] = true;
-        for (const [botId, readyAt] of Object.entries(match.botReadyAt ?? {})) {
-          if (!match.readyBy[botId] && now >= readyAt) {
-            match.readyBy[botId] = true;
-          }
-        }
-        const allReady = match.players.every((p) => Boolean(match.readyBy[p.userId]));
-        if (allReady) {
-          match.status = 'countdown';
-          match.roundStartAt = now + LIVE_MATCH_CONFIG.readyCountdownMs;
+        const next = markPlayerReadyInState({
+          state: {
+            status: match.status,
+            playerIds: match.playerIds,
+            readyBy: match.readyBy,
+            awayBy: match.awayBy,
+            awayDeadlineAt: match.awayDeadlineAt,
+            botReadyAtByUser: match.botReadyAt,
+            readyDeadlineAt: match.readyDeadlineAt,
+            roundStartAt: match.roundStartAt,
+          },
+          userId: callerId,
+          nowMs: now,
+          countdownMs: match.players.some((p) => p.isBot)
+            ? LIVE_MATCH_CONFIG.countdownMs
+            : LIVE_MATCH_CONFIG.readyCountdownMs,
+        });
+        match.status = next.status;
+        match.readyBy = next.readyBy;
+        match.awayBy = next.awayBy;
+        match.awayDeadlineAt = next.awayDeadlineAt;
+        match.roundStartAt = next.roundStartAt;
+        if (next.status === 'cancelled') {
+          match.winnerUserId = null;
+          match.reason = next.cancelReason ?? 'ready-timeout';
         }
         await this.saveMatch(match);
         await this.scheduleNextAlarm(match);

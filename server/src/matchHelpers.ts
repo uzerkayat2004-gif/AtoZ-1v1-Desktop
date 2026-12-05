@@ -163,13 +163,25 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
     };
   }
 
-  const startImmediately = Boolean(payload.startImmediately || isBotMatch);
+  const awayMap: Record<string, boolean> = {};
+  let hasAwayPlayer = false;
+  if (payload.awayBy) {
+    for (const p of [p1, p2]) {
+      if (!p.isBot && payload.awayBy[p.userId]) {
+        awayMap[p.userId] = true;
+        hasAwayPlayer = true;
+      }
+    }
+  }
+
+  const startImmediately = Boolean((payload.startImmediately || isBotMatch) && !hasAwayPlayer);
   const readyBy: Record<string, boolean> = {};
   if (botPlayer) readyBy[botPlayer.userId] = true;
   if (startImmediately) readyBy[humanPlayer.userId] = true;
 
-  const readyTimeoutMs =
-    payload.mode === 'friend'
+  const readyTimeoutMs = hasAwayPlayer
+    ? LIVE_MATCH_CONFIG.awayCancelMs
+    : payload.mode === 'friend'
       ? LIVE_MATCH_CONFIG.friendReadyTimeoutMs
       : LIVE_MATCH_CONFIG.readyTimeoutMs;
 
@@ -200,6 +212,7 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
     players: [p1, p2],
     playerIds: [p1.userId, p2.userId],
     readyBy,
+    ...(hasAwayPlayer ? { awayBy: awayMap, awayDeadlineAt: now + LIVE_MATCH_CONFIG.awayCancelMs } : {}),
     readyDeadlineAt: now + readyTimeoutMs,
     scores: {
       [p1.userId]: 0,

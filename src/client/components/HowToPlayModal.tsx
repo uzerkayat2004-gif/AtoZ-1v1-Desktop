@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
 import { Keyboard, ShieldCheck, Sparkles, Swords, Trophy, X } from 'lucide-react';
+import type { DailyMetadata, TwistSpec } from '../../shared/types';
 
 type HowToPlayModalProps = {
   open: boolean;
   onClose: () => void;
+  daily?: DailyMetadata | undefined;
+  twist?: TwistSpec | undefined;
 };
 
-export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
+export function HowToPlayModal({ open, onClose, daily, twist }: HowToPlayModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -130,6 +133,28 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
               </ul>
             </div>
           </div>
+
+          {daily && twist && (
+            <div
+              className="subtile rounded-2xl border border-accent/25 px-3.5 py-2.5 text-xs"
+              data-testid="how-to-play-today-picks"
+            >
+              <div className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-accent">
+                Today&apos;s Active Rules ({daily.formattedDate})
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-ink-2">
+                <span>
+                  <strong className="text-ink">Solo:</strong> {daily.solo.name}
+                </span>
+                <span>
+                  <strong className="text-ink">1v1:</strong> {daily.duel.name}
+                </span>
+                <span>
+                  <strong className="text-ink">Twist:</strong> {twist.name}
+                </span>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-3 pt-1">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-3">

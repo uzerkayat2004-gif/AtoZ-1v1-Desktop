@@ -44,6 +44,7 @@ export type MatchInitPayload = {
   seriesFormat?: SeriesFormat | undefined;
   taunts?: FriendTauntConfig | undefined;
   startImmediately?: boolean | undefined;
+  awayBy?: Record<string, boolean> | undefined;
 };
 
 export type WsClientMsg =

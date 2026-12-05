@@ -101,7 +101,7 @@ export default {
       const stub = env.MATCHMAKER.get(env.MATCHMAKER.idFromName('global'));
 
       if (url.pathname === '/api/queue/join' && request.method === 'POST') {
-        const parsed = await readBoundedJson<{ queue?: QueueType; player?: unknown }>(request, 4096);
+        const parsed = await readBoundedJson<{ queue?: QueueType; player?: unknown; away?: boolean }>(request, 4096);
         if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, request, env);
         const claim = sanitizePlayerClaim(parsed.data.player);
         if (!claim || claim.userId !== userId) {
@@ -113,13 +113,16 @@ export default {
           body: JSON.stringify({
             queue: parsed.data.queue,
             participant: playerClaimToParticipant(claim),
+            ...(typeof parsed.data.away === 'boolean' ? { away: parsed.data.away } : {}),
           }),
         });
         return forwardJson(doRes, request, env);
       }
 
       if (url.pathname === '/api/queue/status' && request.method === 'GET') {
-        const doRes = await stub.fetch('http://do/status', {
+        const away = url.searchParams.get('away');
+        const targetUrl = away !== null ? `http://do/status?away=${encodeURIComponent(away)}` : 'http://do/status';
+        const doRes = await stub.fetch(targetUrl, {
           method: 'GET',
           headers: { 'X-Verified-User': userId },
         });
@@ -270,6 +273,7 @@ export default {
 
       const allowedActions = new Set([
         '/ready',
+        '/presence',
         '/progress',
         '/heartbeat',
         '/finish-round',

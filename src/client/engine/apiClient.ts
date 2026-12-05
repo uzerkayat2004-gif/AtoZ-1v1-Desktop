@@ -103,14 +103,17 @@ export const apiClient = {
     });
   },
 
-  async joinQueue(queue: QueueType): Promise<QueueStatusResponse> {
+  async joinQueue(
+    queue: QueueType,
+    opts?: { away?: boolean | undefined }
+  ): Promise<QueueStatusResponse> {
     activeQueueKind = queue;
     if (!isRemoteMultiplayerConfigured()) {
-      return localStore.joinQueue(queue);
+      return localStore.joinQueue(queue, opts);
     }
     try {
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.joinQueue(queue, claim);
+      const res = await remoteMultiplayer.joinQueue(queue, claim, opts);
       serverReachable = true;
       if (res.match) handleMatchSideEffects(res.match);
       return res;
@@ -118,27 +121,34 @@ export const apiClient = {
       if (err instanceof RemoteNetworkError) {
         serverReachable = false;
         showToast('Multiplayer server unreachable — matching with Smart Bot locally.');
-        return localStore.joinQueue(queue);
+        return localStore.joinQueue(queue, opts);
       }
       throw err;
     }
   },
 
-  async getQueueStatus(): Promise<QueueStatusResponse> {
+  async getQueueStatus(opts?: { away?: boolean | undefined }): Promise<QueueStatusResponse> {
     if (!isRemoteMultiplayerConfigured() || !serverReachable) {
-      return localStore.getQueueStatus();
+      return localStore.getQueueStatus(opts);
     }
     try {
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.getQueueStatus(claim);
+      const res = await remoteMultiplayer.getQueueStatus(claim, opts);
       if (res.match) handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
       if (err instanceof RemoteNetworkError) {
         serverReachable = false;
-        return localStore.getQueueStatus();
+        return localStore.getQueueStatus(opts);
       }
       throw err;
+    }
+  },
+
+  leaveQueueKeepalive(): void {
+    void localStore.leaveQueue().catch(() => undefined);
+    if (isRemoteMultiplayerConfigured() && serverReachable) {
+      remoteMultiplayer.leaveQueueKeepalive();
     }
   },
 
@@ -262,6 +272,19 @@ export const apiClient = {
     }
     const claim = localStore.getLocalPlayerClaim();
     const res = await remoteMultiplayer.readyMatch(matchId, claim);
+    handleMatchSideEffects(res.match, res.serverNow);
+    return res;
+  },
+
+  async setMatchPresence(
+    matchId: string,
+    hidden: boolean
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    if (!isRemoteMatchId(matchId)) {
+      return localStore.setMatchPresence(matchId, hidden);
+    }
+    const claim = localStore.getLocalPlayerClaim();
+    const res = await remoteMultiplayer.setMatchPresence(matchId, hidden, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },

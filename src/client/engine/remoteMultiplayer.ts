@@ -377,19 +377,45 @@ export function subscribeRemoteMatch(
 }
 
 export const remoteMultiplayer = {
-  async joinQueue(queue: QueueType, claim: RemotePlayerClaim): Promise<QueueStatusResponse> {
+  async joinQueue(
+    queue: QueueType,
+    claim: RemotePlayerClaim,
+    opts?: { away?: boolean | undefined }
+  ): Promise<QueueStatusResponse> {
     return workerFetch<QueueStatusResponse>('/api/queue/join', {
       method: 'POST',
-      body: { queue, player: claim },
+      body: { queue, player: claim, ...(typeof opts?.away === 'boolean' ? { away: opts.away } : {}) },
       claim,
     });
   },
 
-  async getQueueStatus(claim: RemotePlayerClaim): Promise<QueueStatusResponse> {
-    return workerFetch<QueueStatusResponse>('/api/queue/status', {
+  async getQueueStatus(
+    claim: RemotePlayerClaim,
+    opts?: { away?: boolean | undefined }
+  ): Promise<QueueStatusResponse> {
+    const qs = typeof opts?.away === 'boolean' ? `?away=${opts.away ? '1' : '0'}` : '';
+    return workerFetch<QueueStatusResponse>(`/api/queue/status${qs}`, {
       method: 'GET',
       claim,
     });
+  },
+
+  leaveQueueKeepalive(): void {
+    const baseUrl = getMultiplayerServerUrl();
+    if (!baseUrl || !cachedSession) return;
+    try {
+      void globalThis.fetch(`${baseUrl}/api/queue/leave`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cachedSession.token}`,
+        },
+        body: '{}',
+      });
+    } catch {
+      // Ignore keepalive unload errors
+    }
   },
 
   async acceptBotMatch(queue: QueueType, claim: RemotePlayerClaim): Promise<{ match: MatchState }> {
@@ -462,6 +488,17 @@ export const remoteMultiplayer = {
     return workerFetch<{ match: MatchState; serverNow: number }>(
       `/api/matches/${encodeURIComponent(matchId)}/ready`,
       { method: 'POST', body: {}, claim }
+    );
+  },
+
+  async setMatchPresence(
+    matchId: string,
+    hidden: boolean,
+    claim: RemotePlayerClaim
+  ): Promise<{ match: MatchState; serverNow: number }> {
+    return workerFetch<{ match: MatchState; serverNow: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}/presence`,
+      { method: 'POST', body: { hidden }, claim }
     );
   },
 
