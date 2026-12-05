@@ -308,13 +308,13 @@ describe('Regression & Verification Suite: Bug 1, Bug 2 & Bug 3', () => {
   });
 
   it('Bug 2 (Rules & Voice): includes Mouse-only rule text and TO RECORD voice entry that does not play yet', async () => {
-    expect(VOICE_LINES_TO_RECORD).toEqual([
+    expect(VOICE_LINES_TO_RECORD).toContainEqual(
       expect.objectContaining({
         id: 'mouse_only_keyboard_off',
         status: 'TO RECORD',
         text: 'Mouse only. Your keyboard is off.',
-      }),
-    ]);
+      })
+    );
 
     const voiceScripts = fs.readFileSync(
       path.resolve(process.cwd(), 'scripts', 'voice-scripts.mjs'),

@@ -43,7 +43,6 @@ import type {
 } from '../shared/types';
 import { AmbientAlphabetBg } from './components/AmbientAlphabetBg';
 import { type CreateCustomChallengeSubmitParams } from './components/CreateCustomChallengeModal';
-import { FeatureExplainerCard } from './components/FeatureExplainerCard';
 import { ScreenNavBar } from './components/ScreenNavBar';
 import { TopAudioControls } from './components/TopAudioControls';
 import { apiClient, syncServerClock } from './engine/apiClient';
@@ -83,6 +82,9 @@ const ResultView = lazy(() =>
 );
 const BoardsView = lazy(() =>
   import('./components/BoardsView').then((m) => ({ default: m.BoardsView }))
+);
+const FeatureExplainerCard = lazy(() =>
+  import('./components/FeatureExplainerCard').then((m) => ({ default: m.FeatureExplainerCard }))
 );
 const CountryPickerModal = lazy(() =>
   import('./components/CountryPickerModal').then((m) => ({ default: m.CountryPickerModal }))
@@ -2449,15 +2451,19 @@ export function App() {
         </>
       )}
 
-      <FeatureExplainerCard
-        feature={activeFeatureExplainer?.feature ?? null}
-        announcerName={
-          init.voiceState?.announcerName ?? getDailyAnnouncerForDay(init.postDayKey).name
-        }
-        soundMuted={settings.masterMuted || !settings.voiceEnabled}
-        audioStatus={activeFeatureExplainer?.audioStatus}
-        onDismiss={handleDismissFeatureExplainer}
-      />
+      {activeFeatureExplainer && (
+        <Suspense fallback={null}>
+          <FeatureExplainerCard
+            feature={activeFeatureExplainer.feature}
+            announcerName={
+              init.voiceState?.announcerName ?? getDailyAnnouncerForDay(init.postDayKey).name
+            }
+            soundMuted={settings.masterMuted || !settings.voiceEnabled}
+            audioStatus={activeFeatureExplainer.audioStatus}
+            onDismiss={handleDismissFeatureExplainer}
+          />
+        </Suspense>
+      )}
 
       {Boolean(cupCeremony) && (
         <Suspense fallback={null}>

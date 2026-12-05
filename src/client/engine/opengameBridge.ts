@@ -1,4 +1,7 @@
-import { og, type Environment, type LeaderboardPage, type Player, type ScoreMeta } from '@opengamehq/sdk';
+import type { Environment, LeaderboardPage, Player, ScoreMeta } from '@opengamehq/sdk';
+
+type OpenGameSdk = typeof import('@opengamehq/sdk');
+type OpenGameClient = OpenGameSdk['og'];
 
 export type OpenGameBoardKey = 'solo_sprint' | 'daily_solo';
 
@@ -31,16 +34,43 @@ const LOCAL_MANIFEST_BOARDS = {
   ],
 };
 
+const FALLBACK_GUEST_PLAYER: Player = {
+  id: null,
+  handle: null,
+  ogNumber: null,
+  signedIn: false,
+};
+
+let cachedOg: OpenGameClient | null = null;
+let sdkPromise: Promise<OpenGameClient> | null = null;
 let initPromise: Promise<Environment> | null = null;
 let readyCalled = false;
 let lastEnv: Environment | null = null;
 
+async function ensureOgSdk(): Promise<OpenGameClient> {
+  if (cachedOg) return cachedOg;
+  if (!sdkPromise) {
+    sdkPromise = import('@opengamehq/sdk')
+      .then((mod) => {
+        cachedOg = mod.og;
+        return mod.og;
+      })
+      .catch((err) => {
+        sdkPromise = null;
+        throw err;
+      });
+  }
+  return sdkPromise;
+}
+
 export async function initOpenGame(): Promise<Environment> {
   if (!initPromise) {
-    initPromise = og
-      .init({
-        manifest: LOCAL_MANIFEST_BOARDS,
-      })
+    initPromise = ensureOgSdk()
+      .then((og) =>
+        og.init({
+          manifest: LOCAL_MANIFEST_BOARDS,
+        })
+      )
       .then((env) => {
         lastEnv = env;
         return env;
@@ -63,11 +93,19 @@ export async function initOpenGame(): Promise<Environment> {
 export function markOpenGameReady(): void {
   if (readyCalled) return;
   readyCalled = true;
-  try {
-    og.ready();
-  } catch {
-    // Offline/standalone safety: never crash boot if SDK ready() throws.
+  if (cachedOg) {
+    try {
+      cachedOg.ready();
+    } catch {
+      // Offline/standalone safety: never crash boot if SDK ready() throws.
+    }
+    return;
   }
+  void ensureOgSdk()
+    .then((og) => {
+      og.ready();
+    })
+    .catch(() => undefined);
 }
 
 export function getOpenGameEnvironment(): Environment | null {
@@ -77,9 +115,9 @@ export function getOpenGameEnvironment(): Environment | null {
 export function canUseOpenGameLeaderboards(): boolean {
   try {
     return (
-      og.capabilities.includes('leaderboards') ||
+      Boolean(cachedOg?.capabilities.includes('leaderboards')) ||
       Boolean(lastEnv?.capabilities?.includes('leaderboards')) ||
-      !lastEnv?.embedded
+      Boolean(lastEnv && !lastEnv.embedded)
     );
   } catch {
     return false;
@@ -87,7 +125,7 @@ export function canUseOpenGameLeaderboards(): boolean {
 }
 
 export function getCurrentOpenGamePlayer(): Player {
-  return og.player;
+  return cachedOg?.player ?? FALLBACK_GUEST_PLAYER;
 }
 
 export function sanitizeDisplayName(raw: string | null | undefined, fallback = 'Player'): string {
@@ -110,31 +148,46 @@ export function resolveOpenGamePlayerName(player: Player | null | undefined, sto
 }
 
 export function subscribeOpenGameLifecycle(handlers: OpenGameLifecycleHandlers): () => void {
+  let disposed = false;
   const unsubs: Array<() => void> = [];
-  if (handlers.onPlayerChange) {
-    try {
-      handlers.onPlayerChange(og.player);
-      unsubs.push(og.player.onChange(handlers.onPlayerChange));
-    } catch {
-      // Ignore if host bridge is unavailable
+
+  const attach = (og: OpenGameClient) => {
+    if (disposed) return;
+    if (handlers.onPlayerChange) {
+      try {
+        handlers.onPlayerChange(og.player);
+        unsubs.push(og.player.onChange(handlers.onPlayerChange));
+      } catch {
+        // Ignore if host bridge is unavailable
+      }
     }
-  }
-  if (handlers.onPauseChange) {
-    try {
-      unsubs.push(og.onPause(handlers.onPauseChange));
-    } catch {
-      // Ignore if host bridge is unavailable
+    if (handlers.onPauseChange) {
+      try {
+        unsubs.push(og.onPause(handlers.onPauseChange));
+      } catch {
+        // Ignore if host bridge is unavailable
+      }
     }
-  }
-  if (handlers.onHostMuteChange) {
-    try {
-      handlers.onHostMuteChange(og.audio.muted);
-      unsubs.push(og.audio.onHostMute(handlers.onHostMuteChange));
-    } catch {
-      // Ignore if host bridge is unavailable
+    if (handlers.onHostMuteChange) {
+      try {
+        handlers.onHostMuteChange(og.audio.muted);
+        unsubs.push(og.audio.onHostMute(handlers.onHostMuteChange));
+      } catch {
+        // Ignore if host bridge is unavailable
+      }
     }
+  };
+
+  if (cachedOg) {
+    attach(cachedOg);
+  } else {
+    void ensureOgSdk()
+      .then((og) => attach(og))
+      .catch(() => undefined);
   }
+
   return () => {
+    disposed = true;
     for (const unsub of unsubs) {
       try {
         unsub();
@@ -147,7 +200,7 @@ export function subscribeOpenGameLifecycle(handlers: OpenGameLifecycleHandlers):
 
 export function getOpenGameInviteCode(): string | null {
   try {
-    if (og.invite.code) return og.invite.code;
+    if (cachedOg?.invite.code) return cachedOg.invite.code;
   } catch {
     // Ignore and inspect URL params below
   }
@@ -162,7 +215,7 @@ export function getOpenGameInviteCode(): string | null {
 export function buildOpenGameInviteLink(code: string): string {
   const normalized = code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   try {
-    const sdkLink = og.invite.link(normalized);
+    const sdkLink = cachedOg?.invite.link(normalized);
     if (sdkLink) return sdkLink;
   } catch {
     // Fall through to standalone URL builder
@@ -184,6 +237,7 @@ export async function submitOpenGameScore(
 ): Promise<boolean> {
   if (!canUseOpenGameLeaderboards()) return false;
   try {
+    const og = await ensureOgSdk();
     const rounded = Math.max(1500, Math.round(timeMs));
     const res = await og.leaderboard(boardKey).submit(rounded, meta);
     return res.ok;
@@ -198,6 +252,7 @@ export async function fetchOpenGameTopBoard(
 ): Promise<LeaderboardPage | null> {
   if (!canUseOpenGameLeaderboards()) return null;
   try {
+    const og = await ensureOgSdk();
     const res = await og.leaderboard(boardKey).top({ limit });
     return res.ok ? res.value : null;
   } catch {
@@ -207,6 +262,7 @@ export async function fetchOpenGameTopBoard(
 
 export async function openExternalUrl(url: string): Promise<boolean> {
   try {
+    const og = await ensureOgSdk();
     if (og.capabilities.includes('external-links')) {
       const res = await og.openLink(url);
       return res.ok;
@@ -222,8 +278,8 @@ export function trackOpenGameEvent(
   props?: Record<string, string | number | boolean>
 ): void {
   try {
-    if (og.capabilities.includes('analytics')) {
-      og.track(name, props);
+    if (cachedOg?.capabilities.includes('analytics')) {
+      cachedOg.track(name, props);
     }
   } catch {
     // Telemetry must never interrupt gameplay

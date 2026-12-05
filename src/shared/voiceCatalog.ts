@@ -15,6 +15,11 @@ export const VOICE_LINES_TO_RECORD: readonly UnrecordedVoiceLineEntry[] = [
     status: 'TO RECORD',
     text: 'Mouse only. Your keyboard is off.',
   },
+  {
+    id: 'explain_feature_ranked',
+    status: 'TO RECORD',
+    text: 'Quick Match 1v1. Race another challenger, best of three. Win to climb the ranks.',
+  },
 ];
 
 export { SKIPPED_LEGACY_VOICE_IDS, isSkippedLegacyVoiceId };

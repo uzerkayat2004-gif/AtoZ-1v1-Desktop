@@ -9,17 +9,47 @@ import type {
 } from '../../shared/types';
 import { showToast } from '../utils/toast';
 import { localStore } from './localStore';
-import {
-  RemoteNetworkError,
-  isMatchSocketConnected,
-  isRemoteMatchId,
-  isRemoteMultiplayerConfigured,
-  remoteMultiplayer,
-  subscribeRemoteMatch,
-  subscribeRemoteRoom,
-  type MatchSubscriptionHandlers,
-  type RoomSubscriptionHandlers,
+import type {
+  MatchSubscriptionHandlers,
+  RoomSubscriptionHandlers,
 } from './remoteMultiplayer';
+
+type RemoteMultiplayerModule = typeof import('./remoteMultiplayer');
+
+const RAW_ENV_URL =
+  typeof import.meta !== 'undefined' &&
+  typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MULTIPLAYER_URL ===
+    'string'
+    ? (import.meta as { env?: Record<string, string | undefined> }).env!.VITE_MULTIPLAYER_URL!
+    : '';
+
+function isRemoteMultiplayerConfigured(): boolean {
+  const trimmed = RAW_ENV_URL.trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(trimmed);
+}
+
+function isRemoteMatchId(matchId: string): boolean {
+  return /^(qm_|qb_|fr_|rm_)/.test(matchId);
+}
+
+let cachedRemote: RemoteMultiplayerModule | null = null;
+let remoteLoadPromise: Promise<RemoteMultiplayerModule> | null = null;
+
+async function getRemoteMultiplayer(): Promise<RemoteMultiplayerModule> {
+  if (cachedRemote) return cachedRemote;
+  if (!remoteLoadPromise) {
+    remoteLoadPromise = import('./remoteMultiplayer')
+      .then((mod) => {
+        cachedRemote = mod;
+        return mod;
+      })
+      .catch((err) => {
+        remoteLoadPromise = null;
+        throw err;
+      });
+  }
+  return remoteLoadPromise;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -70,18 +100,34 @@ export const apiClient = {
   isLiveMultiplayerActive,
 
   isMatchRealtimeConnected(matchId: string): boolean {
-    return isRemoteMatchId(matchId) && isMatchSocketConnected(matchId);
+    return isRemoteMatchId(matchId) && Boolean(cachedRemote?.isMatchSocketConnected(matchId));
   },
 
   subscribeRoom(code: string, handlers: RoomSubscriptionHandlers): () => void {
     if (!isLiveMultiplayerActive()) return () => undefined;
     const claim = localStore.getLocalPlayerClaim();
-    return subscribeRemoteRoom(code, claim, {
+    const wrappedHandlers: RoomSubscriptionHandlers = {
       onMatched: (match, serverNow) => {
         void syncServerClock(serverNow);
         handlers.onMatched(match, serverNow);
       },
-    });
+    };
+    if (cachedRemote) {
+      return cachedRemote.subscribeRemoteRoom(code, claim, wrappedHandlers);
+    }
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+    void getRemoteMultiplayer()
+      .then((rm) => {
+        if (!disposed) {
+          unsub = rm.subscribeRemoteRoom(code, claim, wrappedHandlers);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   },
 
   subscribeMatch(matchId: string, handlers: MatchSubscriptionHandlers): () => void {
@@ -89,7 +135,7 @@ export const apiClient = {
       return () => undefined;
     }
     const claim = localStore.getLocalPlayerClaim();
-    return subscribeRemoteMatch(matchId, claim, {
+    const wrappedHandlers: MatchSubscriptionHandlers = {
       onMatch: (match, serverNow) => {
         handleMatchSideEffects(match, serverNow);
         handlers.onMatch?.(match, serverNow);
@@ -100,7 +146,23 @@ export const apiClient = {
         handleMatchSideEffects(parentMatch, serverNow);
         handlers.onRematch?.(rematchMatch, parentMatch, serverNow);
       },
-    });
+    };
+    if (cachedRemote) {
+      return cachedRemote.subscribeRemoteMatch(matchId, claim, wrappedHandlers);
+    }
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+    void getRemoteMultiplayer()
+      .then((rm) => {
+        if (!disposed) {
+          unsub = rm.subscribeRemoteMatch(matchId, claim, wrappedHandlers);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   },
 
   async joinQueue(
@@ -111,14 +173,16 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured()) {
       return localStore.joinQueue(queue, opts);
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.joinQueue(queue, claim, opts);
+      const res = await rm.remoteMultiplayer.joinQueue(queue, claim, opts);
       serverReachable = true;
       if (res.match) handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         showToast('Multiplayer server unreachable — matching with Smart Bot locally.');
         return localStore.joinQueue(queue, opts);
@@ -131,13 +195,15 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured() || !serverReachable) {
       return localStore.getQueueStatus(opts);
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.getQueueStatus(claim, opts);
+      const res = await rm.remoteMultiplayer.getQueueStatus(claim, opts);
       if (res.match) handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         return localStore.getQueueStatus(opts);
       }
@@ -147,8 +213,8 @@ export const apiClient = {
 
   leaveQueueKeepalive(): void {
     void localStore.leaveQueue().catch(() => undefined);
-    if (isRemoteMultiplayerConfigured() && serverReachable) {
-      remoteMultiplayer.leaveQueueKeepalive();
+    if (isRemoteMultiplayerConfigured() && serverReachable && cachedRemote) {
+      cachedRemote.remoteMultiplayer.leaveQueueKeepalive();
     }
   },
 
@@ -156,13 +222,15 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured() || !serverReachable) {
       return localStore.acceptBotMatch();
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.acceptBotMatch(activeQueueKind, claim);
+      const res = await rm.remoteMultiplayer.acceptBotMatch(activeQueueKind, claim);
       handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         return localStore.acceptBotMatch();
       }
@@ -175,8 +243,9 @@ export const apiClient = {
       return localStore.leaveQueue();
     }
     try {
+      const rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      return await remoteMultiplayer.leaveQueue(claim);
+      return await rm.remoteMultiplayer.leaveQueue(claim);
     } catch {
       return localStore.leaveQueue();
     }
@@ -186,13 +255,15 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured()) {
       return localStore.createRoom(body);
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const room = await remoteMultiplayer.createRoom(body, claim);
+      const room = await rm.remoteMultiplayer.createRoom(body, claim);
       serverReachable = true;
       return room;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         showToast('Multiplayer server offline — opened local ghost room instead.');
         return localStore.createRoom(body);
@@ -207,14 +278,16 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured()) {
       return localStore.getRoomStatus(code);
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.getRoomStatus(code, claim);
+      const res = await rm.remoteMultiplayer.getRoomStatus(code, claim);
       serverReachable = true;
       if (res.match) handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         return localStore.getRoomStatus(code);
       }
@@ -226,14 +299,16 @@ export const apiClient = {
     if (!isRemoteMultiplayerConfigured()) {
       return localStore.joinRoom(code);
     }
+    let rm: RemoteMultiplayerModule | null = null;
     try {
+      rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const res = await remoteMultiplayer.joinRoom(code, claim);
+      const res = await rm.remoteMultiplayer.joinRoom(code, claim);
       serverReachable = true;
       handleMatchSideEffects(res.match);
       return res;
     } catch (err) {
-      if (err instanceof RemoteNetworkError) {
+      if (rm && err instanceof rm.RemoteNetworkError) {
         serverReachable = false;
         throw new Error(
           'Could not reach multiplayer server — check your internet connection or race a Friend Ghost.',
@@ -249,8 +324,9 @@ export const apiClient = {
       return { ok: true };
     }
     try {
+      const rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      return await remoteMultiplayer.leaveRoom(code, claim);
+      return await rm.remoteMultiplayer.leaveRoom(code, claim);
     } catch {
       return { ok: true };
     }
@@ -260,8 +336,9 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.getMatchState(matchId);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.getMatchState(matchId, claim);
+    const res = await rm.remoteMultiplayer.getMatchState(matchId, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },
@@ -270,8 +347,9 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.readyMatch(matchId);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.readyMatch(matchId, claim);
+    const res = await rm.remoteMultiplayer.readyMatch(matchId, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },
@@ -283,8 +361,9 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.setMatchPresence(matchId, hidden);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.setMatchPresence(matchId, hidden, claim);
+    const res = await rm.remoteMultiplayer.setMatchPresence(matchId, hidden, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },
@@ -293,16 +372,18 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.sendProgress(matchId, index);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    return remoteMultiplayer.sendProgress(matchId, index, claim);
+    return rm.remoteMultiplayer.sendProgress(matchId, index, claim);
   },
 
   async sendHeartbeat(matchId: string): Promise<{ match: MatchState; serverNow: number }> {
     if (!isRemoteMatchId(matchId)) {
       return localStore.sendHeartbeat(matchId);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.sendHeartbeat(matchId, claim);
+    const res = await rm.remoteMultiplayer.sendHeartbeat(matchId, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },
@@ -319,8 +400,9 @@ export const apiClient = {
     if (!isRemoteMatchId(body.matchId)) {
       return localStore.finishMatchRound(body);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.finishMatchRound(body, claim);
+    const res = await rm.remoteMultiplayer.finishMatchRound(body, claim);
     handleMatchSideEffects(res.match, res.serverNow);
     return res;
   },
@@ -329,8 +411,9 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.forfeitMatch(matchId);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    const res = await remoteMultiplayer.forfeitMatch(matchId, claim);
+    const res = await rm.remoteMultiplayer.forfeitMatch(matchId, claim);
     handleMatchSideEffects(res.match);
     return res;
   },
@@ -339,8 +422,9 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.sendEmote(matchId, emote);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    return remoteMultiplayer.sendEmote(matchId, emote, claim);
+    return rm.remoteMultiplayer.sendEmote(matchId, emote, claim);
   },
 
   async requestRematch(
@@ -349,7 +433,8 @@ export const apiClient = {
     if (!isRemoteMatchId(matchId)) {
       return localStore.requestRematch(matchId);
     }
+    const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
-    return remoteMultiplayer.requestRematch(matchId, claim);
+    return rm.remoteMultiplayer.requestRematch(matchId, claim);
   },
 };

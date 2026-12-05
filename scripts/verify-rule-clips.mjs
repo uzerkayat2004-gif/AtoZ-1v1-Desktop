@@ -13,7 +13,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROUND_AND_MATCH_RESULT_SCRIPTS } from './voice-scripts.mjs';
+import {
+  ROUND_AND_MATCH_RESULT_SCRIPTS,
+  TO_RECORD_VOICE_LINES,
+} from './voice-scripts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -21,15 +24,21 @@ const ROOT = path.resolve(__dirname, '..');
 const rulesPath = path.join(ROOT, 'src', 'shared', 'ruleDefinitions.json');
 const featuresPath = path.join(ROOT, 'src', 'shared', 'featureExplainers.json');
 const tauntsPath = path.join(ROOT, 'src', 'shared', 'friendTaunts.json');
+const skipListPath = path.join(ROOT, 'src', 'shared', 'voiceSkipList.json');
 const manifestPath = path.join(ROOT, 'public', 'audio', 'voice', 'manifest.json');
 
 const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
 const features = JSON.parse(fs.readFileSync(featuresPath, 'utf8'));
 const taunts = JSON.parse(fs.readFileSync(tauntsPath, 'utf8'));
+const skippedVoiceIds = new Set(JSON.parse(fs.readFileSync(skipListPath, 'utf8')));
+const toRecordByCategory = new Map(
+  TO_RECORD_VOICE_LINES.map((entry) => [entry.category ?? entry.id, entry])
+);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const entries = Array.isArray(manifest.entries) ? manifest.entries : [];
 
 const errors = [];
+let skippedToRecordFeatureClips = 0;
 const DAILY_ANNOUNCERS = ['kai', 'vex', 'rex', 'jade', 'koa', 'sunny'];
 const EXPECTED_FEATURE_IDS = [
   'ranked',
@@ -127,10 +136,22 @@ for (const feature of features) {
   allowedExplainerClipIds.add(feature.explainerClipId);
 
   for (const charId of DAILY_ANNOUNCERS) {
-    const matching = entries.filter(
+    const rawMatching = entries.filter(
       (e) => e.characterId === charId && e.category === feature.explainerClipId && e.available
     );
+    const matching = rawMatching.filter((e) => !skippedVoiceIds.has(e.id));
     if (matching.length === 0) {
+      const skippedMatches = rawMatching.filter((e) => skippedVoiceIds.has(e.id));
+      const queuedToRecord = toRecordByCategory.get(feature.explainerClipId);
+      if (
+        skippedMatches.length > 0 &&
+        queuedToRecord &&
+        queuedToRecord.status === 'TO RECORD' &&
+        queuedToRecord.text === feature.explainerScript
+      ) {
+        skippedToRecordFeatureClips += skippedMatches.length;
+        continue;
+      }
       errors.push(
         `Missing feature explainer clip for featureId=${feature.featureId} (clip=${feature.explainerClipId}, character=${charId})`
       );
@@ -219,5 +240,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[verify-rule-clips] OK: ${rules.length} rules + ${features.length} feature explainers + ${Object.keys(ROUND_AND_MATCH_RESULT_SCRIPTS).length} round/match clips verified across all voices, 0 shared/stale explain_* clips, ${taunts.length} friend taunts verified.`
+  `[verify-rule-clips] OK: ${rules.length} rules + ${features.length} feature explainers (${skippedToRecordFeatureClips} legacy skipped -> captions-only TO RECORD) + ${Object.keys(ROUND_AND_MATCH_RESULT_SCRIPTS).length} round/match clips verified across all voices, 0 shared/stale explain_* clips, ${taunts.length} friend taunts verified.`
 );

@@ -1072,6 +1072,12 @@ export const TO_RECORD_VOICE_LINES = [
     status: 'TO RECORD',
     text: 'Mouse only. Your keyboard is off.',
   },
+  {
+    id: 'explain_feature_ranked',
+    category: 'explain_feature_ranked',
+    status: 'TO RECORD',
+    text: 'Quick Match 1v1. Race another challenger, best of three. Win to climb the ranks.',
+  },
 ];
 
 export function getAllCharacterScriptLines() {

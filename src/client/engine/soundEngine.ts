@@ -19,13 +19,7 @@ import {
   type PlayableMusicTrackId,
 } from '../../shared/musicTracks';
 import { getRuleById } from '../../shared/rules';
-import { FRIEND_WIN_TAUNTS, getFriendTauntById } from '../../shared/taunts';
-import {
-  commitLossLineDeck,
-  isLossVoiceCategory,
-  prepareLossLineFromDeck,
-  resolveChallengeLossTaunt,
-} from '../../shared/lossTauntDeck';
+import { isLossVoiceCategory } from '../../shared/lossVoiceCategories';
 import type { AudioProfile, GameSettings, TierName } from '../../shared/types';
 import { isSkippedLegacyVoiceId } from '../../shared/voiceSkipList';
 import {
@@ -2091,6 +2085,7 @@ export class SoundEngine {
     customNote?: string | null | undefined,
     opts?: { bypassMute?: boolean | undefined }
   ): Promise<VoicePlayOutcome> {
+    const { getFriendTauntById } = await import('../../shared/taunts');
     const taunt = getFriendTauntById(tauntId);
     if (!taunt) {
       return { ok: false, category: 'friend_intro', file: 'none', error: 'unknown_taunt_id' };
@@ -2135,7 +2130,12 @@ export class SoundEngine {
       };
     }
 
-    const entries = await this.ensureVoiceManifestLoaded();
+    const [entries, { FRIEND_WIN_TAUNTS }, { commitLossLineDeck, resolveChallengeLossTaunt }] =
+      await Promise.all([
+        this.ensureVoiceManifestLoaded(),
+        import('../../shared/taunts'),
+        import('../../shared/lossTauntDeck'),
+      ]);
     const manifestWinIds = entries
       .filter(
         (e) =>
@@ -2182,6 +2182,7 @@ export class SoundEngine {
 
   async previewFriendTauntById(tauntId: string): Promise<VoicePlayOutcome> {
     this.unlockFromGesture();
+    const { getFriendTauntById } = await import('../../shared/taunts');
     const taunt = getFriendTauntById(tauntId);
     if (!taunt) {
       return { ok: false, category: 'friend_intro', file: 'none', error: 'unknown_taunt_id' };
@@ -2306,15 +2307,20 @@ export class SoundEngine {
     // keep the recent-5 exclusion for non-loss lines and skip tracking for countdown ticks.
     const entryKey = (e: VoiceManifestEntry): string =>
       e.id ?? e.tauntId ?? `${e.file}#${e.startMs ?? 0}`;
-    const preparedLossDeck =
-      !isCountdownLine && !opts?.tauntIdOverride && isLossVoiceCategory(category)
-        ? prepareLossLineFromDeck({
-            contextKey: opts?.lossDeckContextKey ?? `mode:${category}`,
-            category,
-            voiceId: targetChar,
-            availableLineIds: pool.map(entryKey),
-          })
-        : null;
+    const shouldRotateLossDeck =
+      !isCountdownLine && !opts?.tauntIdOverride && isLossVoiceCategory(category);
+    const lossDeckMod = shouldRotateLossDeck ? await import('../../shared/lossTauntDeck') : null;
+    if (mySeq !== this.voicePlaySeq) {
+      return { ok: false, category, file: 'none', error: 'superseded' };
+    }
+    const preparedLossDeck = lossDeckMod
+      ? lossDeckMod.prepareLossLineFromDeck({
+          contextKey: opts?.lossDeckContextKey ?? `mode:${category}`,
+          category,
+          voiceId: targetChar,
+          availableLineIds: pool.map(entryKey),
+        })
+      : null;
 
     let pick: VoiceManifestEntry | undefined;
     if (preparedLossDeck) {
@@ -2344,8 +2350,8 @@ export class SoundEngine {
     const captionText = opts?.captionOverride ?? pick.caption;
     const skippable = opts?.skippable ?? isLongExplainer;
     const commitLossDeckIfNeeded = () => {
-      if (preparedLossDeck) {
-        commitLossLineDeck(preparedLossDeck.storageKey, preparedLossDeck.nextState);
+      if (preparedLossDeck && lossDeckMod) {
+        lossDeckMod.commitLossLineDeck(preparedLossDeck.storageKey, preparedLossDeck.nextState);
       }
     };
 

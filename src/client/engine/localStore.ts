@@ -68,7 +68,6 @@ import {
   generateChallengeJoinCode,
   normalizeChallengeJoinCode,
 } from '../../shared/shareLinks';
-import { sanitizeFriendTauntConfig } from '../../shared/taunts';
 import {
   advanceReadyAndCountdownState,
   markPlayerPresenceInState,
@@ -3507,7 +3506,6 @@ export const localStore = {
 
 export {
   buildCustomChallengeSharePayload,
-  sanitizeFriendTauntConfig,
   getDailyMetadata,
   getDuelChallengeByRuleId,
   getSoloChallengeByRuleId,
