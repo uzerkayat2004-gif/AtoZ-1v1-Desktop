@@ -155,7 +155,7 @@ export function RoundBreakPanel({
           <div className="text-[11px] font-semibold text-ink-3">
             Round {nextRound}
             {nextRoundLabel ? ` (${nextRoundLabel})` : ''} starts on 5s countdown once{' '}
-            {oppIsInstantBot ? 'you tap Ready' : 'both are ready'}, or in {breakLeftSec}s
+            {oppIsInstantBot ? 'you click Ready' : 'both are ready'}, or in {breakLeftSec}s
           </div>
         </div>
       ) : (

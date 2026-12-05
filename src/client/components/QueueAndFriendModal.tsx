@@ -102,18 +102,27 @@ function QueueSearchDialog({
     };
   }, [queue, userId, onMatched]);
 
-  const targetSec =
-    queue === 'ranked'
-      ? Math.round(MATCHMAKING_CONFIG.rankedBotOfferWaitMs / 1000)
-      : Math.round(MATCHMAKING_CONFIG.botFallbackWaitMs / 1000);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        void apiClient.leaveQueue().catch(() => undefined);
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
+  const targetSec = Math.round(MATCHMAKING_CONFIG.botFallbackWaitMs / 1000);
 
   const statusText = botOfferAvailable
-    ? 'No human opponents matched after 20s — ready to play a Smart Bot?'
+    ? 'No other players joined yet — play a balanced Smart Bot now?'
     : waitedMs >= targetSec * 650
-      ? 'Widening rating search across active players...'
+      ? 'Finalizing opponent search — Smart Bot ready if idle at 10s...'
       : waitedMs >= 3000
-        ? 'Expanding skill range...'
-        : 'Searching for an online opponent...';
+        ? 'Checking active players (Smart Bot fallback at 10s)...'
+        : 'Searching for an online opponent (up to 10s)...';
 
   const handleAcceptBot = async () => {
     setBotAccepted(true);
@@ -190,7 +199,7 @@ function QueueSearchDialog({
                 className="btn btn-primary w-full"
               >
                 <Swords className="h-4 w-4" />
-                {botAccepted ? 'Starting vs Bot...' : 'Play vs Bot'}
+                {botAccepted ? 'Starting vs Smart Bot...' : 'Play vs Smart Bot'}
               </button>
               <button
                 type="button"
@@ -284,6 +293,26 @@ function FriendDuelDialogBody({
   const [joinCode, setJoinCode] = useState((initialJoinCode ?? '').toUpperCase());
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [offlineHintCode, setOfflineHintCode] = useState<string | null>(null);
+  const showOfflineHint = Boolean(room && offlineHintCode === room.code);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!room) return;
+    const code = room.code;
+    const timer = window.setTimeout(() => setOfflineHintCode(code), 5000);
+    return () => window.clearTimeout(timer);
+  }, [room]);
   const [error, setError] = useState<string | null>(null);
   const autoCreateFiredRef = useRef(false);
 
@@ -516,6 +545,14 @@ function FriendDuelDialogBody({
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                   Waiting for friend to open link (60s ready lobby)...
                 </div>
+                {showOfflineHint && (
+                  <div
+                    className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-left text-[11px] font-medium text-ink-2"
+                    data-testid="friend-room-offline-notice"
+                  >
+                    Offline/local preview mode: live friend lobbies sync once the multiplayer server is connected, or you can record a Ghost run right now.
+                  </div>
+                )}
                 {onRecordGhostForRoom && (
                   <button
                     type="button"

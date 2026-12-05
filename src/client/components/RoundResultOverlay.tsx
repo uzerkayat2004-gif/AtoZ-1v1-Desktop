@@ -109,7 +109,7 @@ export function RoundResultOverlay({
         </div>
 
         <div className="mt-5 text-[11px] font-semibold text-white/55">
-          Tap anywhere to skip
+          Click anywhere or press Enter / Space to skip
         </div>
       </div>
     </div>

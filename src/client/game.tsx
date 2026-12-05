@@ -48,6 +48,7 @@ import { type CreateCustomChallengeSubmitParams } from './components/CreateCusto
 import { CupCeremonyModal } from './components/CupCeremonyModal';
 import { CustomChallengeViewPanel } from './components/CustomChallengeView';
 import { FeatureExplainerCard } from './components/FeatureExplainerCard';
+import { HowToPlayModal } from './components/HowToPlayModal';
 import { MyChallengesView } from './components/MyChallengesView';
 import { FriendDuelModal, QueueOverlay } from './components/QueueAndFriendModal';
 import { ScreenNavBar } from './components/ScreenNavBar';
@@ -260,6 +261,15 @@ export function App() {
     };
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const [touchOnlyNotice, setTouchOnlyNotice] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return (
+      window.matchMedia('(pointer: coarse)').matches &&
+      !window.matchMedia('(any-pointer: fine)').matches
+    );
+  });
+  const [touchNoticeDismissed, setTouchNoticeDismissed] = useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [pendingRankedQueue, setPendingRankedQueue] = useState(false);
   const [activeQueue, setActiveQueue] = useState<QueueType | null>(null);
@@ -484,6 +494,22 @@ export function App() {
     setActiveFeatureExplainer(null);
     nextAction?.();
   }, [activeFeatureExplainer]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const coarseMq = window.matchMedia('(pointer: coarse)');
+    const fineMq = window.matchMedia('(any-pointer: fine)');
+    const syncTouchOnly = () => {
+      setTouchOnlyNotice(coarseMq.matches && !fineMq.matches);
+    };
+    syncTouchOnly();
+    coarseMq.addEventListener?.('change', syncTouchOnly);
+    fineMq.addEventListener?.('change', syncTouchOnly);
+    return () => {
+      coarseMq.removeEventListener?.('change', syncTouchOnly);
+      fineMq.removeEventListener?.('change', syncTouchOnly);
+    };
+  }, []);
 
   // Preload & decode ALL audio upfront on first mount so races never lazy-load
   useEffect(() => {
@@ -1606,6 +1632,17 @@ export function App() {
     }
   }, [init]);
 
+  const handleUpdatePlayerName = useCallback(async (rawName: string) => {
+    const trimmed = rawName.trim();
+    if (!trimmed) {
+      showToast('Enter a player name.');
+      return;
+    }
+    const res = await apiClient.updatePlayerName(trimmed);
+    setInit((prev) => (prev ? { ...prev, profile: res.profile } : prev));
+    showToast({ appearance: 'success', text: `Player name set to ${res.profile.username}` });
+  }, []);
+
   // Keep in-game leaderboards fresh when returning to the tab and every 30s while visible on Home
   const initPostDayKey = init?.postDayKey ?? null;
   useEffect(() => {
@@ -1791,6 +1828,8 @@ export function App() {
             soundMuted={settings.masterMuted}
             onToggleSound={toggleSound}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenHowToPlay={() => setHowToPlayOpen(true)}
+            onUpdatePlayerName={handleUpdatePlayerName}
             onOpenCountryPicker={() => setCountryPickerOpen(true)}
             onRefreshBoards={() => void handleRefreshBoards()}
             refreshingBoards={refreshingBoards}
@@ -2272,6 +2311,7 @@ export function App() {
         onUpdateSetting={handleUpdateSetting}
         onSelectMusicTrack={handleSelectMusicTrack}
         profile={init.profile}
+        onUpdatePlayerName={handleUpdatePlayerName}
         onOpenCountryPicker={() => setCountryPickerOpen(true)}
         onToggleShowRankFlair={(next) => {
           setInit((prev) =>
@@ -2304,6 +2344,34 @@ export function App() {
             .catch(() => showToast('Failed to update challenge alert preference.'));
         }}
       />
+      <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />
+
+      {touchOnlyNotice && !touchNoticeDismissed && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Desktop Keyboard Required"
+          data-testid="touch-only-notice"
+        >
+          <div className="glass-bezel w-full max-w-md">
+            <div className="glass-chamber space-y-4 p-6 text-center">
+              <h2 className="text-lg font-extrabold text-ink">Desktop Browser &amp; Keyboard Required</h2>
+              <p className="text-xs leading-relaxed text-ink-2">
+                AtoZ 1v1 Desktop is designed for physical keyboards and desktop screens. Touch-only devices cannot type accurately enough for competitive timed runs.
+              </p>
+              <button
+                type="button"
+                onClick={() => setTouchNoticeDismissed(true)}
+                className="btn btn-secondary w-full"
+                data-testid="touch-notice-dismiss-btn"
+              >
+                Continue anyway (physical keyboard attached)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

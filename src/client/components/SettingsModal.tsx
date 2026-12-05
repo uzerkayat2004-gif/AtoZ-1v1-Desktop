@@ -43,6 +43,7 @@ type SettingsModalProps = {
   onUpdateSetting: <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => void;
   onSelectMusicTrack?: ((trackId: MusicTrackId) => void) | undefined;
   profile: PlayerProfile | null;
+  onUpdatePlayerName?: ((rawName: string) => Promise<void>) | undefined;
   onOpenCountryPicker: () => void;
   onToggleShowRankFlair?: ((next: boolean) => void) | undefined;
   onToggleChallengeLeadAlerts?: ((next: boolean) => void) | undefined;
@@ -126,12 +127,15 @@ export function SettingsModal({
   onUpdateSetting,
   onSelectMusicTrack,
   profile,
+  onUpdatePlayerName,
   onOpenCountryPicker,
   onToggleShowRankFlair,
   onToggleChallengeLeadAlerts,
 }: SettingsModalProps) {
   const [testingVoice, setTestingVoice] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [savingName, setSavingName] = useState(false);
   const [previewTrackId, setPreviewTrackId] = useState<PlayableMusicTrackId | null>(() =>
     soundEngine.getPreviewTrackId()
   );
@@ -146,6 +150,19 @@ export function SettingsModal({
     }
   }, [open, previewTrackId]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        soundEngine.stopMusicPreview(true);
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const country = getCountryByCode(profile?.countryCode);
@@ -155,11 +172,13 @@ export function SettingsModal({
       : settings.musicTrackId ?? DEFAULT_MUSIC_TRACK_ID;
 
   const handleClose = () => {
+    setNameDraft(null);
     soundEngine.stopMusicPreview(true);
     onClose();
   };
 
   const handleGoHome = () => {
+    setNameDraft(null);
     soundEngine.stopMusicPreview(true);
     (onHome ?? onClose)();
   };
@@ -236,6 +255,48 @@ export function SettingsModal({
           </div>
 
           <div className="space-y-2.5">
+            {profile && onUpdatePlayerName && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = (nameDraft ?? profile.username ?? '').trim();
+                  if (!clean || savingName) return;
+                  setSavingName(true);
+                  void onUpdatePlayerName(clean)
+                    .then(() => setNameDraft(null))
+                    .finally(() => setSavingName(false));
+                }}
+                className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2"
+              >
+                <label
+                  htmlFor="settings-player-name-input"
+                  className="shrink-0 text-sm font-semibold text-ink"
+                >
+                  Player Name
+                </label>
+                <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                  <input
+                    id="settings-player-name-input"
+                    data-testid="settings-player-name-input"
+                    type="text"
+                    maxLength={20}
+                    value={nameDraft ?? profile.username}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder="Player"
+                    className="subtile w-full max-w-[160px] rounded-lg px-2.5 py-1 text-xs font-bold text-ink"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingName || !(nameDraft ?? profile.username).trim()}
+                    data-testid="settings-player-name-save-btn"
+                    className="btn btn-secondary btn-sm shrink-0"
+                  >
+                    {savingName ? '...' : 'Save'}
+                  </button>
+                </div>
+              </form>
+            )}
+
             <div className="flex items-center justify-between rounded-xl border border-line px-3 py-2">
               <span className="text-sm font-semibold text-ink">Appearance</span>
               <button type="button" onClick={onToggleTheme} className="btn btn-secondary btn-sm">
@@ -619,7 +680,7 @@ export function SettingsModal({
                     onChange={(v) => onToggleChallengeLeadAlerts(v)}
                   />
                   <p className="px-2 pb-1 text-[11px] font-medium text-ink-3">
-                    Mention me in a comment when someone takes #1 on my challenge.
+                    Notify me in-app when someone takes #1 on my challenge.
                   </p>
                 </div>
               )}

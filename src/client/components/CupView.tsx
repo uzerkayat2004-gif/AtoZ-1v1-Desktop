@@ -733,7 +733,7 @@ export function CupView({
 
         {showHowItWorks && (
           <ol className="mt-2.5 space-y-1 border-t border-line/70 pt-2.5 text-xs text-ink-2">
-            <li>1. Tap Join during Sign-ups to enter a random 4-player GSL group.</li>
+            <li>1. Click Join during Sign-ups to enter a random 4-player GSL group.</li>
             <li>2. Play each Bo3 match asynchronously anytime inside its round window.</li>
             <li>3. Top 2 from each group advance into single-elimination playoffs.</li>
             <li>4. Win the Bo5 Grand Final to claim the Cup Trophy and 24h Champion flair.</li>

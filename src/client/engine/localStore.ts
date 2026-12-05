@@ -503,7 +503,10 @@ function evaluateRunKeyLog(params: {
   mistakeStunMs?: number | undefined;
 }): NormalizedKeyLogResult {
   const nowMs = params.nowMs ?? Date.now();
-  const startedAtMs = params.startedAtMs ?? Math.max(0, nowMs - 60_000);
+  const startedAtMs =
+    params.startedAtMs && params.startedAtMs <= nowMs
+      ? params.startedAtMs
+      : Math.max(0, nowMs - 60_000);
   const input: KeyLogValidationInput = {
     keyLog: params.keyLog,
     expectedLength: params.expectedLength,
@@ -1271,11 +1274,11 @@ export const localStore = {
 
   async triggerRaceGo(raceId: string): Promise<{ serverStartAt: number }> {
     const race = activeSoloRaces.get(raceId);
-    const now = Date.now();
+    const startAt = Date.now() + LIVE_MATCH_CONFIG.countdownMs;
     if (race && race.startedAt === null) {
-      race.startedAt = now;
+      race.startedAt = startAt;
     }
-    return { serverStartAt: now };
+    return { serverStartAt: startAt };
   },
 
   async finishSoloRace(body: SoloFinishRequest): Promise<SoloFinishResponse> {

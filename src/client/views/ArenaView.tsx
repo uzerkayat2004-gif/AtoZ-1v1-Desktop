@@ -3212,7 +3212,12 @@ function ArenaRoundRunner({
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-4xl space-y-1.5 sm:space-y-2">
+      <div
+        className="mx-auto w-full max-w-4xl space-y-1.5 sm:space-y-2"
+        data-testid="arena-stage"
+        data-phase={typingState.phase}
+        data-cursor={typingState.cursor}
+      >
         {/* Timer + live stats */}
         <div className="flex items-center justify-between gap-3 px-1">
           <div className="flex items-baseline gap-2">
@@ -3528,7 +3533,7 @@ function ArenaRoundRunner({
                   <span>Target {formatMs(session.trollSession.gremlinTargetMs)}</span>
                 </div>
                 <div className="text-xs font-semibold text-ink">
-                  Type A–Z on keyboard or tap keys — beat The Gremlin to unlock Gremlin Slayer!
+                  Type A–Z on your keyboard — beat The Gremlin to unlock Gremlin Slayer!
                 </div>
               </div>
             )}
@@ -3657,8 +3662,8 @@ function ArenaRoundRunner({
             <div className="font-mono text-xs font-bold uppercase tracking-wider text-ink-3">
               {(session.kind === 'twist' && session.twistSession.twist.clickOnly) ||
               (session.kind === 'custom-challenge' && session.customSession.clickOnly)
-                ? 'Tap START or press Space / Enter · Click keys below once GO! appears'
-                : 'Ready when you are · Press Space / Enter or tap START'}
+                ? 'Click START or press Space / Enter · Click keys below once GO! appears'
+                : 'Ready when you are · Press Space / Enter or click START'}
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
@@ -3969,8 +3974,8 @@ function ArenaRoundRunner({
         {showFirstRaceHint && typingState.cursor < 4 && typingState.phase !== 'ready' && (
           <div className="rounded-xl border border-accent/25 bg-accent/10 px-3 py-1.5 text-center text-xs font-semibold text-accent">
             {twistDesktopKeyboardDisabled
-              ? 'Click or tap each letter key below once GO! appears.'
-              : 'Tap each letter key below or use your keyboard as soon as GO! appears.'}
+              ? 'Click each letter key below once GO! appears.'
+              : 'Type each letter on your physical keyboard (or click keys below) as soon as GO! appears.'}
           </div>
         )}
 

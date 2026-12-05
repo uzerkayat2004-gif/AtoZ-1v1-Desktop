@@ -12,8 +12,10 @@ import {
   Crown,
   Flame,
   Gamepad2,
+  HelpCircle,
   LogIn,
   Moon,
+  Pencil,
   Play,
   Settings,
   Shield,
@@ -75,6 +77,8 @@ type HomeViewProps = {
   soundMuted: boolean;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  onOpenHowToPlay: () => void;
+  onUpdatePlayerName: (name: string) => Promise<void>;
   onOpenCountryPicker: () => void;
   onRefreshBoards: () => void;
   refreshingBoards: boolean;
@@ -135,6 +139,8 @@ export function HomeView({
   soundMuted,
   onToggleSound,
   onOpenSettings,
+  onOpenHowToPlay,
+  onUpdatePlayerName,
   onOpenCountryPicker,
   onRefreshBoards,
   refreshingBoards,
@@ -164,6 +170,9 @@ export function HomeView({
   const podium1v1Ref = useRef<HTMLButtonElement | null>(null);
   const podiumSoloRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState('');
+  const [savingName, setSavingName] = useState(false);
 
   const selectPodiumTab = (next: '1v1' | 'solo', focusTab = false) => {
     setPodiumTab(next);
@@ -313,9 +322,9 @@ export function HomeView({
     new URLSearchParams(window.location.search).get('ruledebug') === '1';
 
   return (
-    <div className="relative z-10 flex min-h-dvh w-full overflow-x-hidden flex-col sm:h-dvh sm:flex-row sm:overflow-hidden">
-      {/* Desktop / Wide Left Sidebar (>= 640px) */}
-      <aside className="hidden sm:flex sm:h-full sm:w-60 lg:w-64 sm:shrink-0 sm:flex-col sm:p-3">
+    <div className="relative z-10 flex h-dvh w-full flex-row overflow-hidden">
+      {/* Desktop Left Sidebar */}
+      <aside className="flex h-full w-60 lg:w-64 shrink-0 flex-col p-3">
         <div className="glass-dock flex h-full flex-col justify-between overflow-y-auto rounded-3xl p-3.5">
           <div className="space-y-4">
             <div className="px-1 pt-1">
@@ -372,22 +381,81 @@ export function HomeView({
 
           <div className="space-y-2.5 border-t border-line pt-3">
             {profile ? (
-              <button
-                type="button"
-                onClick={() => switchTab('career')}
-                className="subtile flex w-full cursor-pointer flex-col gap-2 rounded-2xl px-3 py-2.5 text-left transition hover:border-accent"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <AvatarCircle
-                    username={profile.username}
-                    avatarUrl={profile.avatarUrl}
-                    size="sm"
-                  />
-                  <CountryFlag code={playerCountry.code} size="inline" />
-                  <span className="min-w-0 flex-1 truncate text-xs font-extrabold text-ink">
-                    {profile.username}
-                  </span>
+              <div className="subtile flex w-full flex-col gap-2 rounded-2xl px-3 py-2.5 text-left">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => switchTab('career')}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left transition hover:text-accent"
+                  >
+                    <AvatarCircle
+                      username={profile.username}
+                      avatarUrl={profile.avatarUrl}
+                      size="sm"
+                    />
+                    <CountryFlag code={playerCountry.code} size="inline" />
+                    <span
+                      className="min-w-0 flex-1 break-words text-xs font-extrabold text-ink"
+                      data-testid="sidebar-player-name"
+                    >
+                      {profile.username}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNameInput(profile.username);
+                      setEditingName((v) => !v);
+                    }}
+                    className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition hover:bg-black/6 hover:text-accent dark:hover:bg-white/10"
+                    aria-label="Edit player name"
+                    title="Edit player name"
+                    data-testid="sidebar-edit-name-btn"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                 </div>
+
+                {editingName && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = nameInput.trim();
+                      if (!clean || savingName) return;
+                      setSavingName(true);
+                      void onUpdatePlayerName(clean)
+                        .then(() => setEditingName(false))
+                        .finally(() => setSavingName(false));
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setEditingName(false);
+                        }
+                      }}
+                      placeholder="Player"
+                      aria-label="Player name"
+                      data-testid="player-name-input"
+                      autoFocus
+                      className="w-full min-w-0 rounded-lg border border-line bg-[var(--color-well)] px-2 py-1 text-xs font-bold text-ink"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingName || !nameInput.trim()}
+                      data-testid="player-name-save-btn"
+                      className="btn btn-primary btn-sm px-2 py-1 text-[11px]"
+                    >
+                      Save
+                    </button>
+                  </form>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   {placed ? (
@@ -407,7 +475,7 @@ export function HomeView({
                     {profile.rating} Elo
                   </span>
                 </div>
-              </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -443,48 +511,11 @@ export function HomeView({
         </div>
       </aside>
 
-      {/* Phone Top Header (< 640px, no sidebar) */}
-      <header className="glass-dock mx-2 mt-2 flex items-center justify-between gap-2 rounded-2xl px-3 py-2 sm:hidden">
-        <Logo compact />
-
-        <div className="flex shrink-0 items-center gap-1">
-          {profile && profile.streak > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-400/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-700 dark:text-[#F5DFC9]">
-              <Flame className="h-3 w-3 text-amber-500" />
-              {profile.streak}
-            </span>
-          )}
-          <TopAudioControls
-            musicEnabled={musicEnabled}
-            onToggleMusic={onToggleMusic}
-            soundMuted={soundMuted}
-            onToggleSound={onToggleSound}
-            compact
-          />
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="btn btn-ghost btn-sm px-1.5"
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="btn btn-ghost btn-sm px-1.5"
-            aria-label="Open settings"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
-
       {/* Right Column: Persistent Desktop Top Bar + Scrollable Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden sm:h-full">
-        {/* Desktop Persistent Top Bar (>= 640px) — Music & Sound toggles always visible */}
+      <div className="flex min-w-0 flex-1 flex-col h-full overflow-x-hidden">
+        {/* Desktop Persistent Top Bar */}
         <div
-          className="today-desktop-topbar hidden items-center justify-between gap-3 border-b border-line/60 px-6 py-2 sm:flex lg:px-8"
+          className="today-desktop-topbar flex items-center justify-between gap-3 border-b border-line/60 px-6 py-2 lg:px-8"
           data-testid="desktop-top-bar"
         >
           <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink-3">
@@ -497,6 +528,15 @@ export function HomeView({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenHowToPlay}
+              className="btn btn-secondary btn-sm px-2.5 text-xs"
+              data-testid="how-to-play-btn"
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-accent" />
+              <span>How to Play</span>
+            </button>
             <TopAudioControls
               musicEnabled={musicEnabled}
               onToggleMusic={onToggleMusic}
@@ -525,7 +565,7 @@ export function HomeView({
         </div>
 
         {/* Main Content Area */}
-        <main className="today-main-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-20 sm:px-6 sm:pt-4 sm:pb-0 lg:px-8">
+        <main className="today-main-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-4 pb-6 lg:px-8">
         {activeTab !== 'today' && (
           <div className="mx-auto mb-2.5 w-full max-w-3xl">
             <ScreenNavBar
@@ -1856,30 +1896,9 @@ export function HomeView({
             </div>
           )
         )}
-        <div className="hidden h-5 shrink-0 sm:block" aria-hidden="true" />
+        <div className="h-5 shrink-0" aria-hidden="true" />
         </main>
       </div>
-
-      {/* Phone Bottom Tab Bar (< 640px) */}
-      <nav className="glass-dock fixed inset-x-2 bottom-2 z-30 grid grid-cols-6 gap-0.5 rounded-2xl p-1 sm:hidden">
-        {NAV_ITEMS.map((item) => {
-          const active = activeTab === item.id;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => switchTab(item.id)}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[9.5px] font-bold transition ${
-                active ? 'bg-accent/15 text-accent' : 'text-ink-2'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {ruleDebugEnabled && (
         <div
