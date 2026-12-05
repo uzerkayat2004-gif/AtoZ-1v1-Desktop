@@ -11,15 +11,7 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-    cooldown:
-      exclude:
-        - "devvit"
-        - "@devvit/*"
     groups:
-      devvit:
-        patterns:
-          - "devvit"
-          - "@devvit/*"
       eslint:
         patterns:
           - "eslint"
