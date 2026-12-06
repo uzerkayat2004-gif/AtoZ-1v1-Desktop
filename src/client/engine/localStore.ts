@@ -2895,7 +2895,9 @@ export const localStore = {
       }
       savePersistedState(state);
     }
-    activeTwistRaces.delete(body.raceId);
+    if (val.accepted) {
+      activeTwistRaces.delete(body.raceId);
+    }
     return {
       accepted: val.accepted,
       timeMs,
@@ -3067,7 +3069,10 @@ export const localStore = {
       savePersistedState(state);
     }
 
-    activeTrollRaces.delete(body.raceId);
+    const detourPrank = pranks.find((p) => p.kind === 'detour');
+    if (val.valid) {
+      activeTrollRaces.delete(body.raceId);
+    }
     return {
       accepted: val.valid,
       timeMs: finalTimeMs,
@@ -3080,7 +3085,7 @@ export const localStore = {
       gremlinTargetMs: targetMs,
       limitMs: TROLL_LIMIT_MS,
       reachedIndex: val.reachedIndex,
-      totalLetters: seq.length,
+      totalLetters: seq.length + (detourPrank ? 1 : 0),
       accuracyPct: val.accuracyPct,
       isOfficialFirstFinish: !isPractice && passed,
       isPractice,
