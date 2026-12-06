@@ -572,6 +572,7 @@ function ArenaRoundRunner({
   const soloStartRef = useRef<number | null>(soloStartAtMs);
   const dojoStartRef = useRef<number | null>(dojoStartAtMs);
   const submittedRef = useRef(false);
+  const submitInFlightRef = useRef(false);
   const startingGoRef = useRef(false);
   const terminalNotifiedRef = useRef(false);
   const lastProgressSentAtRef = useRef(0);
@@ -1065,6 +1066,8 @@ function ArenaRoundRunner({
       lastRoundKeyLogRef.current = stateSnapshot.keyLog;
 
       const exec = async () => {
+        if (submitInFlightRef.current) return;
+        submitInFlightRef.current = true;
         setSubmitting(true);
         setSubmitError(null);
         try {
@@ -1097,6 +1100,7 @@ function ArenaRoundRunner({
               : 'Network error while saving official score. Tap Retry.'
           );
         } finally {
+          submitInFlightRef.current = false;
           setSubmitting(false);
         }
       };
@@ -1114,6 +1118,8 @@ function ArenaRoundRunner({
       lastRoundKeyLogRef.current = stateSnapshot.keyLog;
 
       const exec = async () => {
+        if (submitInFlightRef.current) return;
+        submitInFlightRef.current = true;
         setSubmitting(true);
         setSubmitError(null);
         try {
@@ -1143,6 +1149,7 @@ function ArenaRoundRunner({
               : 'Network error while saving Twist run. Tap Retry.'
           );
         } finally {
+          submitInFlightRef.current = false;
           setSubmitting(false);
         }
       };
@@ -1381,6 +1388,8 @@ function ArenaRoundRunner({
       submittedRef.current = true;
 
       const exec = async () => {
+        if (submitInFlightRef.current) return;
+        submitInFlightRef.current = true;
         setSubmitting(true);
         setSubmitError(null);
         try {
@@ -1403,6 +1412,7 @@ function ArenaRoundRunner({
               : 'Network error while saving Daily Troll run. Tap Retry.'
           );
         } finally {
+          submitInFlightRef.current = false;
           setSubmitting(false);
         }
       };
@@ -1419,6 +1429,8 @@ function ArenaRoundRunner({
       submittedRef.current = true;
 
       const exec = async () => {
+        if (submitInFlightRef.current) return;
+        submitInFlightRef.current = true;
         setSubmitting(true);
         setSubmitError(null);
         try {
@@ -1446,6 +1458,7 @@ function ArenaRoundRunner({
               : 'Network error while submitting challenge run. Tap Retry.'
           );
         } finally {
+          submitInFlightRef.current = false;
           setSubmitting(false);
         }
       };

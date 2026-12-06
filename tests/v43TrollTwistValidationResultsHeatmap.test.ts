@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { localStore } from '../src/client/engine/localStore';
 import type { KeyLogEntry, TrollPrankKind, TrollPrankSpec } from '../src/shared/types';
 import { TWIST_CATALOG, evaluateTwistKeyLog, getTwistSequence } from '../src/shared/twists';
 import {
@@ -238,5 +239,73 @@ describe('v0.0.43 — Desktop Troll & Twist validation with mistakes, Results bo
     expect(careerSrc).toContain('@[760px]:grid-cols-13');
     expect(careerSrc).toContain('overflow-hidden');
     expect(careerSrc.toLowerCase()).not.toContain('reddit');
+  });
+
+  it('releases inflight lock on failure so instant Retry Submit succeeds and saves only once under double-tap', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    });
+
+    // 1. Start solo race -> first finish rejected -> inflight lock released & race preserved -> instant Retry Submit succeeds once
+    const solo = await localStore.startRace({ mode: 'daily', dayKey: '2026-12-06' });
+    await localStore.triggerRaceGo(solo.raceId);
+    const badRetry = await localStore.finishSoloRace({
+      raceId: solo.raceId,
+      mode: 'daily',
+      keyLog: [[5, 100, true]],
+      mistakes: 0,
+      falseStarted: false,
+    });
+    expect(badRetry.accepted).toBe(false);
+    expect(badRetry.profile.recentTimes.length).toBe(0);
+
+    const soloLog: KeyLogEntry[] = solo.sequence.map(
+      (_, i) => [i, 160 + i * 170, true] as const
+    );
+    // Instant retry immediately after failure works with no cooldown/wait
+    const soloRetry = await localStore.finishSoloRace({
+      raceId: solo.raceId,
+      mode: 'daily',
+      keyLog: soloLog,
+      mistakes: 0,
+      falseStarted: false,
+    });
+    expect(soloRetry.accepted).toBe(true);
+    expect(soloRetry.passed).toBe(true);
+    expect(soloRetry.profile.recentTimes.length).toBe(1);
+
+    // 2. Concurrent double-tap finishes save only once
+    const troll = await localStore.startTroll('2026-12-06');
+    const simTroll = simulateTrollRunWithMistakes(troll.pranks, 3, 450);
+
+    const [t1, t2] = await Promise.allSettled([
+      localStore.finishTroll({
+        raceId: troll.raceId,
+        keyLog: simTroll.keyLog,
+        mistakes: 3,
+        falseStarted: false,
+      }),
+      localStore.finishTroll({
+        raceId: troll.raceId,
+        keyLog: simTroll.keyLog,
+        mistakes: 3,
+        falseStarted: false,
+      }),
+    ]);
+    const fulfilled = [t1, t2].filter((r) => r.status === 'fulfilled');
+    const rejected = [t1, t2].filter((r) => r.status === 'rejected');
+    expect(fulfilled.length).toBe(1);
+    expect(rejected.length).toBe(1);
+
+    const arenaSrc = readFileSync(resolve(ROOT, 'src/client/views/ArenaView.tsx'), 'utf8');
+    expect(arenaSrc).toContain('submitInFlightRef');
   });
 });

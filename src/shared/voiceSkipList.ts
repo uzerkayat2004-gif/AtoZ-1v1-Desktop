@@ -2,8 +2,8 @@ import skippedIds from './voiceSkipList.json';
 
 /**
  * Legacy audio sprite clip IDs skipped at runtime because the pre-rendered
- * Deepgram tracks reference the old platform host (e.g. explain_feature_ranked
- * saying "Race a real Redditor"). Replaced by captions-only until re-recorded.
+ * Deepgram tracks reference outdated copy (e.g. explain_feature_ranked).
+ * Replaced by captions-only until re-recorded.
  */
 export const SKIPPED_LEGACY_VOICE_IDS: ReadonlySet<string> = new Set(skippedIds);
 

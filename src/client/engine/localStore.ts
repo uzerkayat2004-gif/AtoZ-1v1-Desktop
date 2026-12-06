@@ -278,6 +278,8 @@ const activeSoloRaces = new Map<string, ActiveSoloRace>();
 const activeTwistRaces = new Map<string, ActiveTwistRace>();
 const activeTrollRaces = new Map<string, ActiveTrollRace>();
 const activeCustomRaces = new Map<string, ActiveCustomRace>();
+const inflightFinishRaces = new Set<string>();
+const consumedLocalFinishRaceIds = new Set<string>();
 const activeDojoSessions = new Map<string, BotDojoSession>();
 const activeCupSessions = new Map<string, CupStartMatchResponse>();
 const activeMatches = new Map<string, MatchState>();
@@ -1527,6 +1529,14 @@ export const localStore = {
   },
 
   async finishSoloRace(body: SoloFinishRequest): Promise<SoloFinishResponse> {
+    if (consumedLocalFinishRaceIds.has(body.raceId)) {
+      throw new Error('Invalid, expired, or already-used raceId.');
+    }
+    if (inflightFinishRaces.has(body.raceId)) {
+      throw new Error('Submission already in progress. Please wait.');
+    }
+    inflightFinishRaces.add(body.raceId);
+    try {
     const state = loadPersistedState();
     const race = activeSoloRaces.get(body.raceId);
     const dayKey = race?.dayKey ?? getUtcDayKey();
@@ -1645,7 +1655,10 @@ export const localStore = {
 
     const boards = await buildBoardsMap(state, dayKey);
     const targetBoard = body.mode === 'sprint' ? boards.sprint : boards['today-solo'];
-    activeSoloRaces.delete(body.raceId);
+    if (validation.accepted) {
+      activeSoloRaces.delete(body.raceId);
+      consumedLocalFinishRaceIds.add(body.raceId);
+    }
 
     return {
       accepted: validation.accepted,
@@ -1678,6 +1691,9 @@ export const localStore = {
       sharedToday: Boolean(state.sharedByDay[dayKey]),
       profile: state.profile,
     };
+    } finally {
+      inflightFinishRaces.delete(body.raceId);
+    }
   },
 
   async joinQueue(
@@ -2833,6 +2849,14 @@ export const localStore = {
   },
 
   async finishTwist(body: TwistFinishRequest): Promise<TwistFinishResponse> {
+    if (consumedLocalFinishRaceIds.has(body.raceId)) {
+      throw new Error('Invalid, expired, or already-used raceId.');
+    }
+    if (inflightFinishRaces.has(body.raceId)) {
+      throw new Error('Submission already in progress. Please wait.');
+    }
+    inflightFinishRaces.add(body.raceId);
+    try {
     const state = loadPersistedState();
     const race = activeTwistRaces.get(body.raceId);
     const dk = race?.dayKey ?? getUtcDayKey();
@@ -2897,6 +2921,7 @@ export const localStore = {
     }
     if (val.accepted) {
       activeTwistRaces.delete(body.raceId);
+      consumedLocalFinishRaceIds.add(body.raceId);
     }
     return {
       accepted: val.accepted,
@@ -2921,6 +2946,9 @@ export const localStore = {
       beatenByCount: 0,
       profile: state.profile,
     };
+    } finally {
+      inflightFinishRaces.delete(body.raceId);
+    }
   },
 
   async saveRoomGhost(body: {
@@ -3024,6 +3052,14 @@ export const localStore = {
   },
 
   async finishTroll(body: TrollFinishRequest): Promise<TrollFinishResponse> {
+    if (consumedLocalFinishRaceIds.has(body.raceId)) {
+      throw new Error('Invalid, expired, or already-used raceId.');
+    }
+    if (inflightFinishRaces.has(body.raceId)) {
+      throw new Error('Submission already in progress. Please wait.');
+    }
+    inflightFinishRaces.add(body.raceId);
+    try {
     const state = loadPersistedState();
     const race = activeTrollRaces.get(body.raceId);
     const dk = race?.dayKey ?? getUtcDayKey();
@@ -3072,6 +3108,7 @@ export const localStore = {
     const detourPrank = pranks.find((p) => p.kind === 'detour');
     if (val.valid) {
       activeTrollRaces.delete(body.raceId);
+      consumedLocalFinishRaceIds.add(body.raceId);
     }
     return {
       accepted: val.valid,
@@ -3097,6 +3134,9 @@ export const localStore = {
       gremlinLine: pickGremlinIntroLine(dk),
       profile: state.profile,
     };
+    } finally {
+      inflightFinishRaces.delete(body.raceId);
+    }
   },
 
   async getCustomQuota(): Promise<{ remainingDailyQuota: number }> {
@@ -3466,6 +3506,14 @@ export const localStore = {
     accuracyPct: number;
     view: CustomChallengeView;
   }> {
+    if (consumedLocalFinishRaceIds.has(body.raceId)) {
+      throw new Error('Invalid or used custom challenge raceId.');
+    }
+    if (inflightFinishRaces.has(body.raceId)) {
+      throw new Error('Submission already in progress. Please wait.');
+    }
+    inflightFinishRaces.add(body.raceId);
+    try {
     const state = loadPersistedState();
     const race = activeCustomRaces.get(body.raceId);
     if (!race) throw new Error('Challenge run expired.');
@@ -3518,7 +3566,10 @@ export const localStore = {
       savePersistedState(state);
     }
 
-    activeCustomRaces.delete(body.raceId);
+    if (val.accepted) {
+      activeCustomRaces.delete(body.raceId);
+      consumedLocalFinishRaceIds.add(body.raceId);
+    }
     return {
       accepted: val.accepted,
       isHostSetup: race.isHostSetup,
@@ -3539,6 +3590,9 @@ export const localStore = {
         nowMs: Date.now(),
       }),
     };
+    } finally {
+      inflightFinishRaces.delete(body.raceId);
+    }
   },
 
   async publishCustomChallengePost(body: {
