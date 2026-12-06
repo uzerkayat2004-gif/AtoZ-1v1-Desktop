@@ -205,7 +205,6 @@ export function markPlayerPresenceInState(params: {
   const { state, userId, hidden, nowMs } = params;
   if (!state.playerIds.includes(userId)) return state;
 
-  const prevAway = Boolean(state.awayBy?.[userId]);
   const nextAwayBy: Record<string, boolean> = {
     ...(state.awayBy ?? {}),
     [userId]: hidden,
@@ -231,11 +230,9 @@ export function markPlayerPresenceInState(params: {
     };
   }
 
-  // Player became visible again
-  const botSet = new Set(params.botUserIds ?? []);
-  const vsBot = state.playerIds.some((uid) => botSet.has(uid));
-  const shouldAutoReady = prevAway || vsBot;
-  const nextReadyBy = shouldAutoReady ? { ...syncedReadyBy, [userId]: true } : syncedReadyBy;
+  // Player became visible again. Never auto-ready: players must explicitly press Start / Enter
+  // after reading today's rules (including vs bots and after returning from a hidden tab).
+  const nextReadyBy = syncedReadyBy;
   const cdMs = params.countdownMs ?? LIVE_MATCH_CONFIG.readyCountdownMs;
 
   if (!anyAway && areAllPlayersReady(state.playerIds, nextReadyBy)) {

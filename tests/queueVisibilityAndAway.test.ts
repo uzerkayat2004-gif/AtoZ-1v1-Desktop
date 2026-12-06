@@ -50,11 +50,15 @@ describe('Bug 4: Queue tab visibility preservation & away match handling', () =>
     const stillWaiting = await localStore.getMatchState(matched.match!.matchId);
     expect(stillWaiting.match.status).toBe('ready-check');
 
-    // Coming back to the tab at 12s starts countdown cleanly
+    // Coming back to the tab at 12s clears away state without auto-starting; explicit Start begins countdown
     vi.advanceTimersByTime(2000);
     const returned = await localStore.setMatchPresence(matched.match!.matchId, false);
-    expect(returned.match.status).toBe('countdown');
-    expect(returned.match.roundStartAt).toBeGreaterThan(Date.now());
+    expect(returned.match.status).toBe('ready-check');
+    expect(returned.match.awayDeadlineAt).toBeUndefined();
+
+    const started = await localStore.readyMatch(matched.match!.matchId);
+    expect(started.match.status).toBe('countdown');
+    expect(started.match.roundStartAt).toBeGreaterThan(Date.now());
   });
 
   it('cancels fairly after 15s if matched while hidden and player stays away', async () => {
@@ -106,15 +110,23 @@ describe('Bug 4: Queue tab visibility preservation & away match handling', () =>
     expect(timedOut.status).toBe('cancelled');
     expect(timedOut.cancelReason).toBe('away-timeout');
 
-    // Whereas returning before 15s starts countdown immediately when opponent was ready
+    // Returning before 15s clears away state without auto-starting; explicit Start begins countdown
     const returned = markPlayerPresenceInState({
       state: sPresentReady,
       userId: 'away-p',
       hidden: false,
       nowMs: t0 + 8000,
     });
-    expect(returned.status).toBe('countdown');
-    expect(returned.roundStartAt).toBeGreaterThan(t0 + 8000);
+    expect(returned.status).toBe('ready-check');
+    expect(returned.awayBy?.['away-p']).toBe(false);
+
+    const started = markPlayerReadyInState({
+      state: returned,
+      userId: 'away-p',
+      nowMs: t0 + 9000,
+    });
+    expect(started.status).toBe('countdown');
+    expect(started.roundStartAt).toBeGreaterThan(t0 + 9000);
   });
 
   it('flashes tab title "Match found! AtoZ 1v1" when hidden and restores original title on return', () => {

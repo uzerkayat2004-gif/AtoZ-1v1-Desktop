@@ -4000,6 +4000,17 @@ function ArenaRoundRunner({
               </div>
             )}
 
+            {session.kind === 'solo' &&
+              session.race.mode === 'solo-daily' &&
+              session.race.isPractice && (
+                <div
+                  className="text-xs font-semibold text-ink-3"
+                  data-testid="solo-replay-notice"
+                >
+                  Replay — doesn&apos;t count for today&apos;s board
+                </div>
+              )}
+
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
               {isReadyCheck && selfReady ? (
                 <div
@@ -4247,6 +4258,16 @@ function ArenaRoundRunner({
                 Mouse only. Your real keyboard won&apos;t work in this one.
               </div>
             )}
+            {session.kind === 'solo' &&
+              session.race.mode === 'solo-daily' &&
+              session.race.isPractice && (
+                <div
+                  className="text-xs font-semibold text-ink-3"
+                  data-testid="solo-replay-notice"
+                >
+                  Replay — doesn&apos;t count for today&apos;s board
+                </div>
+              )}
             <div className="font-mono text-xs font-bold uppercase tracking-wider text-ink-3">
               {isClickOnlyMode
                 ? 'Click Start or press Enter · Click keys below once GO! appears'
