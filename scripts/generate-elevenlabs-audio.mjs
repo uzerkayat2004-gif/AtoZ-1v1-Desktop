@@ -895,11 +895,11 @@ function normalizeAudioFile(rawPath, outPath, { lufs, channels, bitrate, trimSil
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const filters = [];
   if (trimSilence) {
-    filters.push('silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB');
-    filters.push('areverse,silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB,areverse');
+    // Only strip true digital dead air (-65dB) from the leading edge so very soft key clicks are never wiped out
+    filters.push('silenceremove=start_periods=1:start_duration=0:start_threshold=-65dB');
   }
   if (trimMaxSec && trimMaxSec > 0) {
-    const fadeStart = Math.max(0.02, trimMaxSec - 0.025);
+    const fadeStart = Math.max(0.04, trimMaxSec - 0.025);
     filters.push(`atrim=0:${trimMaxSec}`);
     filters.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.025`);
   }

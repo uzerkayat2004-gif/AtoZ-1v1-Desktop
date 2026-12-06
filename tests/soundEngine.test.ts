@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   resolveWebviewAssetUrl,
@@ -258,7 +260,8 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
 
     expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/voice/manifest.json');
     expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/music/win.mp3');
-    expect(fetchedUrls).toContain('https://atoz.local/webview/build-42/audio/voice/roast_solo_fail/1.mp3');
+    // Voice MP3 files stay strictly lazy-loaded until a line is actually played
+    expect(fetchedUrls.some((u) => u.includes('audio/voice/roast_solo_fail/1.mp3'))).toBe(false);
     // Unselected BGM loops stay unloaded until selected/started lazily
     expect(fetchedUrls.some((u) => u.includes('chill-lofi.mp3'))).toBe(false);
     expect(fetchedUrls.some((u) => u.includes('synthwave-drive.mp3'))).toBe(false);
@@ -347,7 +350,7 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
     // Playing a voice line ducks music smoothly to 25% (0.35 * 0.25 = 0.0875) and restores on end
     const lobbyGain = ctx.gains[4]!;
     const playPromise = engine.playVoiceLine('hype_win');
-    await flushMicrotasks(6);
+    await flushMicrotasks(12);
     expect(engine.isVoiceDuckingMusic()).toBe(true);
     const duckCalls = lobbyGain.gain.setTargetAtTime.mock.calls.map((c) => Number(c[0]));
     expect(duckCalls.some((v) => Math.abs(v - 0.35 * VOICE_DUCK_GAIN_MULTIPLIER) < 0.005)).toBe(true);
@@ -441,5 +444,45 @@ describe('soundEngine WebView audio routing, sequencing, ducking & lobby music',
     await flushMicrotasks(8);
 
     expect(spy).toHaveBeenCalledWith(expectedCategory, undefined);
+  });
+
+  it('never eagerly fetches multi-MB voice sprites during preloadAllAudioReady and handles SFX decode failures without throwing', async () => {
+    const fetchedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url.includes('key_correct_2.mp3')) {
+          return { ok: false, status: 404 } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+        } as Response;
+      })
+    );
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const engine = new SoundEngine();
+    const ready = await engine.preloadAllAudioReady();
+    expect(ready).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes('audio/sfx/'))).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes('audio/voice/cast/'))).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('key_correct_2.mp3'));
+  });
+
+  it('ships valid non-empty MP3 files for every SFX, sting, music track, and voice sprite on disk', () => {
+    const dirs = ['public/audio/sfx', 'public/audio/music', 'public/audio/voice/cast'];
+    for (const relDir of dirs) {
+      const absDir = path.resolve(process.cwd(), relDir);
+      const files = fs.readdirSync(absDir).filter((f) => f.endsWith('.mp3'));
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const sz = fs.statSync(path.join(absDir, file)).size;
+        expect(sz, `${relDir}/${file} appears truncated/empty`).toBeGreaterThan(1000);
+      }
+    }
   });
 });

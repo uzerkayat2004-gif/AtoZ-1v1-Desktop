@@ -596,7 +596,7 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [cup, init?.profile, screen.kind]);
 
-  // Sync active daily announcer & preload today's rule explainers quietly after first interactive frame
+  // Sync active daily announcer quietly (voice sprites load strictly on demand when first played)
   useEffect(() => {
     if (!init) return;
     if (init.voiceState?.announcerId) {
@@ -604,14 +604,6 @@ export function App() {
     } else {
       soundEngine.setActiveDayKey(init.postDayKey);
     }
-    const timer = window.setTimeout(() => {
-      void soundEngine.preloadDailyExplainersAfterFirstPaint([
-        init.daily.solo.ruleId,
-        init.daily.duel.ruleId,
-        init.twistStatus.twist.ruleId,
-      ]);
-    }, 180);
-    return () => window.clearTimeout(timer);
   }, [init]);
 
   // First-ever visit: play the 10-second welcome explaining AtoZ once ever on first gesture (unless click already triggered an explainer/race)

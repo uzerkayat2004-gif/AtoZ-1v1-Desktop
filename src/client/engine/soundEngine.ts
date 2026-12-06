@@ -23,6 +23,7 @@ import { isLossVoiceCategory } from '../../shared/lossVoiceCategories';
 import type { AudioProfile, GameSettings, TierName } from '../../shared/types';
 import { isSkippedLegacyVoiceId } from '../../shared/voiceSkipList';
 import {
+  DAILY_ANNOUNCER_IDS,
   TO_RECORD_VOICE_CATEGORIES,
   getDailyAnnouncerForDay,
   resolveRoundResultVoiceCategory,
@@ -318,7 +319,6 @@ export class SoundEngine {
   private unlocked = false;
   private sfxPreloading = false;
   private musicPreloading = false;
-  private voicePreloading = false;
   private voiceManifest: VoiceManifestEntry[] | null = null;
   private voiceLoadPromise: Promise<void> | null = null;
   private activeAnnouncerId: DailyAnnouncerId = 'announcer';
@@ -401,7 +401,9 @@ export class SoundEngine {
   }
 
   setActiveAnnouncer(announcerId: DailyAnnouncerId): void {
-    this.activeAnnouncerId = announcerId;
+    this.activeAnnouncerId = DAILY_ANNOUNCER_IDS.includes(announcerId)
+      ? announcerId
+      : 'announcer';
   }
 
   setActiveDayKey(dayKey: string): void {
@@ -537,18 +539,21 @@ export class SoundEngine {
       }
       this.sfxPreloading = true;
       this.musicPreloading = true;
-      // Load lightweight SFX + result stings first so the START button is never
-      // blocked behind multi-megabyte voice sprites; voices stream lazily in parallel.
+      // Preload ONLY lightweight SFX (~160 KB), result stings (~100 KB), and manifest.json (~120 KB)
+      // so first keypress has zero delay. Voice sprite MP3s (~8.4 MB total) are strictly lazy-loaded
+      // on demand when a voice line from that character is actually played.
       const fastReady = Promise.all([
         this.preloadAllSfx(ctx),
         this.preloadAllMusic(ctx),
       ]);
-      this.voicePreloading = true;
-      void this.preloadAllVoices(ctx);
+      void this.ensureVoiceManifestLoaded();
       await fastReady;
       this.markAudioReady();
       return true;
-    })().catch(() => {
+    })().catch((err) => {
+      console.warn(
+        `[audio] preloadAllAudioReady failed silently: ${err instanceof Error ? err.message : String(err)}`
+      );
       this.markAudioReady();
       return false;
     });
@@ -652,7 +657,7 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    if (!this.sfxPreloading || !this.musicPreloading || !this.voicePreloading) {
+    if (!this.sfxPreloading || !this.musicPreloading) {
       void this.preloadAllAudioReady();
     }
     if (!wasUnlocked || (this.lobbyWanted && !this.currentLobbySource)) {
@@ -667,13 +672,9 @@ export class SoundEngine {
         this.musicPreloading = true;
         void this.preloadAllMusic(ctx);
       }
-      if (!this.voicePreloading) {
-        this.voicePreloading = true;
-        void this.preloadAllVoices(ctx);
-      }
-    } else {
-      void this.ensureVoiceManifestLoaded();
     }
+    // Load only the lightweight voice manifest JSON; voice sprites stay strictly lazy on demand.
+    void this.ensureVoiceManifestLoaded();
   }
 
   private getEffectiveMusicVolume(): number {
@@ -817,6 +818,7 @@ export class SoundEngine {
         const res = await fetch(resolvedUrl);
         if (!res.ok) {
           lastError = `HTTP ${res.status}`;
+          console.warn(`[audio] Failed to fetch ${relPath}: HTTP ${res.status}`);
           return null;
         }
         const arr = await res.arrayBuffer();
@@ -824,6 +826,7 @@ export class SoundEngine {
         return arr;
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'fetch/decode failure';
+        console.warn(`[audio] Failed to fetch ${relPath}: ${lastError}`);
         return null;
       } finally {
         this.rawAudioFetchPromises.delete(relPath);
@@ -875,6 +878,7 @@ export class SoundEngine {
             const resolvedUrl = resolveWebviewAssetUrl(relPath);
             const res = await fetch(resolvedUrl);
             if (!res.ok) {
+              console.warn(`[audio] Failed to fetch ${relPath}: HTTP ${res.status}`);
               return { buffer: null, error: `HTTP ${res.status}` };
             }
             arr = await res.arrayBuffer();
@@ -886,9 +890,11 @@ export class SoundEngine {
         const decoded = await ctx.decodeAudioData(arr);
         return { buffer: trimSilence ? trimSilentStart(ctx, decoded) : decoded };
       } catch (err) {
+        const msg = err instanceof Error ? err.message : 'fetch/decode failure';
+        console.warn(`[audio] Failed to decode ${relPath}: ${msg}`);
         return {
           buffer: null,
-          error: err instanceof Error ? err.message : 'fetch/decode failure',
+          error: msg,
         };
       } finally {
         this.voiceDecodePromises.delete(cacheKey);
@@ -902,9 +908,15 @@ export class SoundEngine {
   private async preloadAllSfx(ctx: AudioContext): Promise<void> {
     await Promise.all(
       Object.entries(SFX_FILES).map(async ([key, relPath]) => {
-        if (this.sfxBuffers.has(key)) return;
-        const res = await this.fetchDecodeBuffer(ctx, relPath, true);
-        if (res.buffer) this.sfxBuffers.set(key, res.buffer);
+        try {
+          if (this.sfxBuffers.has(key)) return;
+          const res = await this.fetchDecodeBuffer(ctx, relPath, true);
+          if (res.buffer) this.sfxBuffers.set(key, res.buffer);
+        } catch (err) {
+          console.warn(
+            `[audio] SFX preload failed for ${relPath}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
       })
     );
   }
@@ -912,10 +924,16 @@ export class SoundEngine {
   private async preloadAllMusic(ctx: AudioContext): Promise<void> {
     await Promise.all(
       Object.entries(STING_FILES).map(async ([key, relPath]) => {
-        if (this.musicBuffers.has(key)) return;
-        const res = await this.fetchDecodeBuffer(ctx, relPath, true);
-        if (res.buffer) {
-          this.musicBuffers.set(key, res.buffer);
+        try {
+          if (this.musicBuffers.has(key)) return;
+          const res = await this.fetchDecodeBuffer(ctx, relPath, true);
+          if (res.buffer) {
+            this.musicBuffers.set(key, res.buffer);
+          }
+        } catch (err) {
+          console.warn(
+            `[audio] Sting preload failed for ${relPath}: ${err instanceof Error ? err.message : String(err)}`
+          );
         }
       })
     );
@@ -947,44 +965,6 @@ export class SoundEngine {
 
     this.musicFetchPromises.set(trackId, loadPromise);
     return loadPromise;
-  }
-
-  private async preloadAllVoices(ctx: AudioContext): Promise<void> {
-    const entries = await this.ensureVoiceManifestLoaded();
-    const avail = entries.filter((e) => e.available);
-    const hasCharacterTags = avail.some((e) => Boolean(e.characterId));
-    const priorityChars = new Set<VoiceCharacterId>([
-      'announcer',
-      'cohost',
-      this.activeAnnouncerId,
-    ]);
-
-    // Deduplicate audio sprite files and preload today's announcer + Boss + Gremlin immediately
-    const uniqueFiles = new Map<string, boolean>();
-    for (const entry of avail) {
-      if (hasCharacterTags && entry.characterId && !priorityChars.has(entry.characterId)) {
-        continue;
-      }
-      if (!uniqueFiles.has(entry.file)) {
-        // Never trim silence from a packed audio sprite (startMs offsets depend on original timeline)
-        const isSprite = typeof entry.startMs === 'number';
-        uniqueFiles.set(entry.file, !isSprite);
-      }
-    }
-
-    const fileList = Array.from(uniqueFiles.entries());
-    const batchSize = 6;
-    for (let i = 0; i < fileList.length; i += batchSize) {
-      await Promise.all(
-        fileList.slice(i, i + batchSize).map(async ([relFile, trimSilence]) => {
-          if (this.voiceBuffers.has(relFile)) return;
-          const res = await this.fetchDecodeBuffer(ctx, relFile, trimSilence);
-          if (res.buffer) {
-            this.voiceBuffers.set(relFile, res.buffer);
-          }
-        })
-      );
-    }
   }
 
   /**
@@ -1713,6 +1693,12 @@ export class SoundEngine {
               envGain.gain.setValueAtTime(1, when);
               vSrc.start(when);
             }
+          } else {
+            // Lazy-load countdown sprite in background without blocking the countdown SFX ticks
+            const isSprite = typeof pick.startMs === 'number';
+            void this.fetchDecodeBuffer(ctx, pick.file, !isSprite).then((res) => {
+              if (res.buffer) this.voiceBuffers.set(pick.file, res.buffer);
+            });
           }
         }
       }
