@@ -4,9 +4,10 @@ compatibility_date = "2025-11-01"
 
 [vars]
 # Exact comma-separated browser origins allowed to call HTTP APIs and open WebSockets.
-# After running `opengame deploy` and getting your exact `https://<label>.opengame.gg` origin,
-# add it here (never use wildcard `*.opengame.gg`), then run `npm run deploy`.
-ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+# Currently locked to localhost for pre-launch verification; once `opengame deploy`
+# provides the exact `https://<label>.opengame.gg` origin, add it right here in
+# wrangler.toml (never use wildcard `*.opengame.gg` or `--var`-only overrides) and redeploy.
+ALLOWED_ORIGINS = "http://localhost:5173"
 
 [durable_objects]
 bindings = [

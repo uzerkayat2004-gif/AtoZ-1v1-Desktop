@@ -35,15 +35,17 @@ const RAW_ENV_URL =
     ? (import.meta as { env?: Record<string, string | undefined> }).env!.VITE_MULTIPLAYER_URL!
     : '';
 
-function normalizeBaseUrl(raw: string): string {
+export function normalizeMultiplayerBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^wss:\/\//i.test(trimmed)) return trimmed.replace(/^wss:/i, 'https:');
+  if (/^ws:\/\//i.test(trimmed)) return trimmed.replace(/^ws:/i, 'http:');
   return '';
 }
 
 export function getMultiplayerServerUrl(): string {
-  return normalizeBaseUrl(RAW_ENV_URL);
+  return normalizeMultiplayerBaseUrl(RAW_ENV_URL);
 }
 
 export function isRemoteMultiplayerConfigured(): boolean {

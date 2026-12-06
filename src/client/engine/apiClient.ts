@@ -25,7 +25,7 @@ const RAW_ENV_URL =
 
 function isRemoteMultiplayerConfigured(): boolean {
   const trimmed = RAW_ENV_URL.trim().replace(/\/+$/, '');
-  return /^https?:\/\//i.test(trimmed);
+  return /^(https?|wss?):\/\//i.test(trimmed);
 }
 
 function isRemoteMatchId(matchId: string): boolean {

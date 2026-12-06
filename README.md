@@ -36,8 +36,9 @@ Every daily competition resets at **`00:00 UTC`**.
 ## Tech & Project Layout
 
 - **Client:** React 19, TypeScript 6, Vite 8, Tailwind CSS v4, Framer Motion, Lucide Icons, `flag-icons`, OpenGame SDK (`@opengamehq/sdk`)
-- **Multiplayer Backend (`server/`):** Cloudflare Workers + Durable Objects (`MatchmakerDO`, `MatchDO`, `RoomDO`)
-- **Testing:** Vitest (`44` test files, `219` unit/integration tests) & Playwright
+- **Multiplayer Backend (`server/`):** Cloudflare Workers + SQLite Durable Objects (`MatchmakerDO`, `MatchDO`, `RoomDO`)
+- **Live Multiplayer Server:** `wss://atoz-1v1-multiplayer.streamlaughs.workers.dev` (HTTP API base `https://atoz-1v1-multiplayer.streamlaughs.workers.dev`)
+- **Testing:** Vitest (`45` test files, `224` unit/integration tests) & Playwright
 
 ```text
 src/
@@ -61,10 +62,17 @@ npm install
 npm run verify:clips        # Verify rule, explainer, and taunt audio clips
 npm run test:types          # Client & shared TypeScript check
 npm run lint                # ESLint (eslint src)
-TZ=UTC npm run test:unit    # Vitest suite (44 test files, 219 tests)
-npm run build               # Vite production bundle
+TZ=UTC npm run test:unit    # Vitest suite (45 test files, 224 tests)
+VITE_MULTIPLAYER_URL=wss://atoz-1v1-multiplayer.streamlaughs.workers.dev npm run build
 npx --prefix server tsc -p server/tsconfig.json --noEmit
 ```
+
+### Online 1v1 Multiplayer Server
+
+- **Live Worker URL:** `wss://atoz-1v1-multiplayer.streamlaughs.workers.dev` (`https://atoz-1v1-multiplayer.streamlaughs.workers.dev` for HTTP APIs)
+- **Durable Objects (`server/wrangler.toml`, SQLite `v1` migration):** `MatchmakerDO` (`MATCHMAKER`), `RoomDO` (`ROOM`), and `MatchDO` (`MATCH`)
+- **Build configuration:** Pass `VITE_MULTIPLAYER_URL=wss://atoz-1v1-multiplayer.streamlaughs.workers.dev` at build time (both `wss://` and `https://` schemes are normalized automatically). If the server is unreachable or unconfigured, solo/bot modes and local preview fallback continue working without errors.
+- **Origin allowlist & secrets:** Update exact `ALLOWED_ORIGINS` in `server/wrangler.toml` (never wildcards) and keep `TOKEN_SECRET` in Cloudflare Worker secrets (`npx wrangler secret put TOKEN_SECRET`).
 
 ---
 
