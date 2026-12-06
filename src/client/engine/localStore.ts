@@ -34,6 +34,7 @@ import {
   getCupBotDifficultyForRound,
   getCupWindowSchedule,
   getCupWinsNeeded,
+  repairFakeHumanCupState,
   resolveCupRoundWinner,
   resolveGslGroupStep,
   resolvePlayoffBracketStep,
@@ -201,6 +202,7 @@ type LocalPersistedState = {
   voiceExplainersByDay: Record<string, Record<string, boolean>>;
   voiceFeatureExplainers: Record<string, boolean>;
   soloDailyByDay: Record<string, DayScoreRecord>;
+  duelDailyByDay: Record<string, { bestMs: number; updatedAt: number }>;
   duelDailyWinsByDay: Record<string, boolean>;
   twistByDay: Record<string, { timeMs: number; beatBoss: boolean }>;
   trollByDay: Record<string, { timeMs: number; beatGremlin: boolean }>;
@@ -450,6 +452,7 @@ function loadPersistedState(): LocalPersistedState {
           voiceExplainersByDay: parsed.voiceExplainersByDay ?? {},
           voiceFeatureExplainers: parsed.voiceFeatureExplainers ?? {},
           soloDailyByDay: parsed.soloDailyByDay ?? {},
+          duelDailyByDay: parsed.duelDailyByDay ?? {},
           duelDailyWinsByDay: parsed.duelDailyWinsByDay ?? {},
           twistByDay: parsed.twistByDay ?? {},
           trollByDay: parsed.trollByDay ?? {},
@@ -473,6 +476,7 @@ function loadPersistedState(): LocalPersistedState {
     voiceExplainersByDay: {},
     voiceFeatureExplainers: {},
     soloDailyByDay: {},
+    duelDailyByDay: {},
     duelDailyWinsByDay: {},
     twistByDay: {},
     trollByDay: {},
@@ -714,10 +718,15 @@ async function buildBoardsMap(
   const todayWins = state.totalWinsTodayByDay[dayKey] ?? 0;
   const monthWins = state.totalWinsByMonth[monthKey] ?? 0;
   const cupWins = profile.cupWins ?? 0;
+  const duelRecord = state.duelDailyByDay[dayKey];
 
   return {
     'today-solo': mapOpenGamePageToBoard('today-solo', ogDailyPage, soloRecord?.bestMs ?? null),
-    'today-1v1': buildSingleBoard('today-1v1', null, null),
+    'today-1v1': buildSingleBoard(
+      'today-1v1',
+      duelRecord?.bestMs ?? null,
+      duelRecord ? formatMs(duelRecord.bestMs) : null
+    ),
     'today-twist': buildSingleBoard(
       'today-twist',
       twistRecord?.timeMs ?? null,
@@ -754,7 +763,40 @@ async function buildBoardsMap(
 
 function getOrCreateLocalCupDay(state: LocalPersistedState, dayKey: string): LocalCupDayState {
   const existing = state.cupByDay[dayKey];
-  if (existing) return existing;
+  if (existing) {
+    if (existing.joined && existing.groups.length > 0) {
+      const bestHumanMsToday = state.soloDailyByDay[dayKey]?.bestMs ?? null;
+      const repaired = repairFakeHumanCupState({
+        dayKey,
+        bracketSize: existing.bracketSize,
+        groups: existing.groups,
+        playoffMatches: existing.playoffMatches,
+        sittings: existing.sittings,
+        champion: existing.champion,
+        bestHumanMsToday,
+      });
+      if (repaired.repaired) {
+        const hadFakeSelfReward = Boolean(
+          existing.rewardGranted &&
+            existing.champion?.userId === state.profile.userId &&
+            !repaired.champion
+        );
+        existing.groups = repaired.groups;
+        existing.playoffMatches = repaired.playoffMatches;
+        existing.champion = repaired.champion;
+        if (hadFakeSelfReward) {
+          existing.rewardGranted = false;
+          state.profile.cupWins = Math.max(0, (state.profile.cupWins ?? 0) - 1);
+          state.profile.cupPodiums = Math.max(0, (state.profile.cupPodiums ?? 0) - 1);
+          if ((state.profile.cupWins ?? 0) === 0) {
+            state.profile.cupChampUntil = 0;
+          }
+        }
+        savePersistedState(state);
+      }
+    }
+    return existing;
+  }
   const created: LocalCupDayState = {
     dayKey,
     joined: false,
@@ -950,9 +992,11 @@ function advanceCupAfterUserMatch(
       groups: dayState.groups,
       playoffMatches: dayState.playoffMatches,
       bracketSize: dayState.bracketSize,
-      nowMs: Number.MAX_SAFE_INTEGER,
+      nowMs: Date.now(),
       bestHumanMsToday,
       sittings: dayState.sittings,
+      // Never auto-forfeit unplayed human playoff matches in local bracket progression.
+      forceCloseForfeits: false,
     });
     dayState.playoffMatches = playoffStep.playoffMatches;
     if (playoffStep.champion) {
@@ -1039,11 +1083,11 @@ function buildBotMatchVsPlayer(params: {
     ...(rule?.pressureShrink ? { pressureShrink: true } : {}),
     ...(rule?.mixedBo7 ? { mixedBo7: true } : {}),
     taunts: params.taunts,
-    status: isAway ? 'ready-check' : 'countdown',
+    status: 'ready-check',
     players: [selfParticipant, botParticipant],
     playerIds: [selfParticipant.userId, botParticipant.userId],
     readyBy: {
-      [selfParticipant.userId]: !isAway,
+      [selfParticipant.userId]: false,
       [botParticipant.userId]: true,
     },
     ...(isAway
@@ -1058,7 +1102,7 @@ function buildBotMatchVsPlayer(params: {
       [botParticipant.userId]: 0,
     },
     currentRound: 1,
-    roundStartAt: isAway ? 0 : now + LIVE_MATCH_CONFIG.countdownMs,
+    roundStartAt: 0,
     roundSeed: `${matchId}:r1`,
     sequence: seq,
     submissions: {},
@@ -1518,7 +1562,8 @@ export const localStore = {
       away: Boolean(opts?.away),
     };
     const waitedMs = Math.max(0, now - preservedJoinedAt);
-    return { status: waitedMs >= 4500 ? 'bot-available' : 'queued', queue, waitedMs };
+    const status = queue !== 'duel-daily' && waitedMs >= 4500 ? 'bot-available' : 'queued';
+    return { status, queue, waitedMs };
   },
 
   async getQueueStatus(opts?: { away?: boolean | undefined }): Promise<QueueStatusResponse> {
@@ -1532,12 +1577,13 @@ export const localStore = {
     if (waitedMs >= MATCHMAKING_CONFIG.botFallbackWaitMs) {
       const state = loadPersistedState();
       const dayKey = getUtcDayKey();
+      const queue = queueState.queue;
       const match = buildBotMatchVsPlayer({
         state,
         dayKey,
-        queueOrigin: queueState.queue,
-        mode: queueState.queue === 'duel-daily' ? 'duel-daily' : 'ranked',
-        unrankedBotFallback: true,
+        queueOrigin: queue,
+        mode: queue === 'duel-daily' ? 'duel-daily' : 'ranked',
+        unrankedBotFallback: queue === 'ranked' && state.profile.rating >= ELO_CONFIG.botCutoffElo,
         sequenceMode: 'classic',
         seriesFormat: 3,
         away: queueState.away,
@@ -1552,7 +1598,7 @@ export const localStore = {
       };
     }
     return {
-      status: waitedMs >= 4500 ? 'bot-available' : 'queued',
+      status: queueState.queue !== 'duel-daily' && waitedMs >= 4500 ? 'bot-available' : 'queued',
       queue: queueState.queue,
       waitedMs,
     };
@@ -1568,7 +1614,7 @@ export const localStore = {
       dayKey,
       queueOrigin: queue,
       mode: queue === 'duel-daily' ? 'duel-daily' : 'ranked',
-      unrankedBotFallback: true,
+      unrankedBotFallback: queue === 'ranked' && state.profile.rating >= ELO_CONFIG.botCutoffElo,
       sequenceMode: 'classic',
       seriesFormat: 3,
       away: false,
@@ -1783,10 +1829,37 @@ export const localStore = {
       match.winnerUserId = myWins >= oppWins ? selfId : opp.userId;
       pendingMatchId = null;
 
-      if (match.mode === 'duel-daily' && match.winnerUserId === selfId) {
-        state.duelDailyWinsByDay[match.dayKey] = true;
-        state.totalWinsTodayByDay[match.dayKey] =
-          (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
+      if (match.mode === 'duel-daily') {
+        const selfTimes = match.roundHistory
+          .map((rh) => rh.players[selfId]?.validTimeMs)
+          .filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0);
+        const bestSelfTimeMs = selfTimes.length > 0 ? Math.min(...selfTimes) : null;
+        if (bestSelfTimeMs !== null) {
+          state.profile.recentTimes = [...state.profile.recentTimes.slice(-9), bestSelfTimeMs];
+        }
+        if (state.profile.lastStreakDay !== match.dayKey) {
+          state.profile.streak = areConsecutiveDays(state.profile.lastStreakDay, match.dayKey)
+            ? state.profile.streak + 1
+            : 1;
+          state.profile.bestStreak = Math.max(state.profile.bestStreak, state.profile.streak);
+          state.profile.lastStreakDay = match.dayKey;
+        }
+        if (match.winnerUserId === selfId) {
+          state.duelDailyWinsByDay[match.dayKey] = true;
+          state.totalWinsTodayByDay[match.dayKey] =
+            (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
+          const monthKey = match.dayKey.slice(0, 7);
+          state.totalWinsByMonth[monthKey] = (state.totalWinsByMonth[monthKey] ?? 0) + 1;
+          if (bestSelfTimeMs !== null) {
+            const prevDuel = state.duelDailyByDay[match.dayKey];
+            if (!prevDuel || bestSelfTimeMs < prevDuel.bestMs) {
+              state.duelDailyByDay[match.dayKey] = {
+                bestMs: bestSelfTimeMs,
+                updatedAt: Date.now(),
+              };
+            }
+          }
+        }
       }
       if (!match.unrankedBotFallback) {
         const selfWonMatch = match.winnerUserId === selfId;
@@ -2007,9 +2080,17 @@ export const localStore = {
           },
         ],
       });
-      dayState.groups = built.groups;
+      const bestHumanMsToday = state.soloDailyByDay[dk]?.bestMs ?? null;
+      dayState.groups = built.groups.map((grp) =>
+        resolveGslGroupStep({
+          group: grp,
+          forceCloseForfeits: false,
+          bestHumanMsToday,
+          sittings: dayState.sittings,
+        })
+      );
       dayState.bracketSize = built.bracketSize;
-      dayState.entrants = built.groups.flatMap((g) => g.participants);
+      dayState.entrants = dayState.groups.flatMap((g) => g.participants);
       dayState.joined = true;
       savePersistedState(state);
     }
@@ -2227,15 +2308,24 @@ export const localStore = {
     const dayState = getOrCreateLocalCupDay(state, body.dayKey);
     const replayRounds: CupMatchRoundReplay[] = (session.roundResults ?? []).map((rr, idx) => {
       const rd = session.roundsData[idx] ?? roundData;
+      const completedRec = session.completedRounds?.[idx];
+      const extractedOffsets = completedRec?.keyLog
+        ? extractOffsetsFromKeyLog(completedRec.keyLog)
+        : [];
+      const selfCursor =
+        rr.playerTimeMs !== null ? rd.sequence.length : Math.min(rd.sequence.length, extractedOffsets.length);
+      const selfMistakes = completedRec?.keyLog
+        ? Math.max(0, completedRec.keyLog.length - selfCursor)
+        : 0;
       const wId = rr.won ? state.profile.userId : session.opponent.userId;
       const pSelf: CupRoundPlayerLog = {
         userId: state.profile.userId,
         timeMs: rr.playerTimeMs,
         completed: rr.playerTimeMs !== null,
-        cursor: rd.sequence.length,
-        mistakes: 0,
+        cursor: selfCursor,
+        mistakes: selfMistakes,
         accuracyPct: rr.playerAccuracyPct,
-        offsetsMs: [],
+        offsetsMs: extractedOffsets,
       };
       const pOpp: CupRoundPlayerLog = {
         userId: session.opponent.userId,
@@ -3463,10 +3553,37 @@ export const localStore = {
     const selfWon = match.winnerUserId === selfId;
     const oppWins = match.scores[opp.userId] ?? 0;
 
-    if (match.mode === 'duel-daily' && selfWon) {
-      state.duelDailyWinsByDay[match.dayKey] = true;
-      state.totalWinsTodayByDay[match.dayKey] =
-        (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
+    if (match.mode === 'duel-daily') {
+      const selfTimes = match.roundHistory
+        .map((rh) => rh.players[selfId]?.validTimeMs)
+        .filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0);
+      const bestSelfTimeMs = selfTimes.length > 0 ? Math.min(...selfTimes) : null;
+      if (bestSelfTimeMs !== null) {
+        state.profile.recentTimes = [...state.profile.recentTimes.slice(-9), bestSelfTimeMs];
+      }
+      if (state.profile.lastStreakDay !== match.dayKey) {
+        state.profile.streak = areConsecutiveDays(state.profile.lastStreakDay, match.dayKey)
+          ? state.profile.streak + 1
+          : 1;
+        state.profile.bestStreak = Math.max(state.profile.bestStreak, state.profile.streak);
+        state.profile.lastStreakDay = match.dayKey;
+      }
+      if (selfWon) {
+        state.duelDailyWinsByDay[match.dayKey] = true;
+        state.totalWinsTodayByDay[match.dayKey] =
+          (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
+        const monthKey = match.dayKey.slice(0, 7);
+        state.totalWinsByMonth[monthKey] = (state.totalWinsByMonth[monthKey] ?? 0) + 1;
+        if (bestSelfTimeMs !== null) {
+          const prevDuel = state.duelDailyByDay[match.dayKey];
+          if (!prevDuel || bestSelfTimeMs < prevDuel.bestMs) {
+            state.duelDailyByDay[match.dayKey] = {
+              bestMs: bestSelfTimeMs,
+              updatedAt: Date.now(),
+            };
+          }
+        }
+      }
     }
 
     if (match.mode === 'ranked' && !match.unrankedBotFallback) {

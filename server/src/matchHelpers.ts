@@ -174,7 +174,7 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
     }
   }
 
-  const startImmediately = Boolean((payload.startImmediately || isBotMatch) && !hasAwayPlayer);
+  const startImmediately = Boolean(payload.startImmediately && !hasAwayPlayer);
   const readyBy: Record<string, boolean> = {};
   if (botPlayer) readyBy[botPlayer.userId] = true;
   if (startImmediately) readyBy[humanPlayer.userId] = true;

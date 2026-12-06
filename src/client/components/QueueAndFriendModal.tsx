@@ -120,7 +120,7 @@ function QueueSearchDialog({
           syncClockFromWaited(res.waitedMs);
           if (res.status === 'matched' && res.match) {
             deliverMatch(res.match);
-          } else if (res.status === 'bot-available') {
+          } else if (res.status === 'bot-available' && queue !== 'duel-daily') {
             setBotOfferAvailable(true);
           }
         })
@@ -136,7 +136,7 @@ function QueueSearchDialog({
         syncClockFromWaited(res.waitedMs);
         if (res.status === 'matched' && res.match) {
           deliverMatch(res.match);
-        } else if (res.status === 'bot-available') {
+        } else if (res.status === 'bot-available' && queue !== 'duel-daily') {
           setBotOfferAvailable(true);
         }
       })
@@ -192,14 +192,19 @@ function QueueSearchDialog({
   }, [onCancel]);
 
   const targetSec = Math.round(MATCHMAKING_CONFIG.botFallbackWaitMs / 1000);
+  const showBotOffer = queue !== 'duel-daily' && botOfferAvailable;
 
-  const statusText = botOfferAvailable
+  const statusText = showBotOffer
     ? 'No other players joined yet — play a balanced Smart Bot now?'
-    : waitedMs >= targetSec * 650
-      ? 'Finalizing opponent search — Smart Bot ready if idle at 10s...'
-      : waitedMs >= 3000
-        ? 'Checking active players (Smart Bot fallback at 10s)...'
-        : 'Searching for an online opponent (up to 10s)...';
+    : queue === 'duel-daily'
+      ? waitedMs >= targetSec * 650
+        ? 'Finding your opponent — matching in a moment...'
+        : 'Searching for an opponent...'
+      : waitedMs >= targetSec * 650
+        ? 'Finalizing opponent search — Smart Bot ready if idle at 10s...'
+        : waitedMs >= 3000
+          ? 'Checking active players (Smart Bot fallback at 10s)...'
+          : 'Searching for an online opponent (up to 10s)...';
 
   const handleAcceptBot = async () => {
     setBotAccepted(true);
@@ -246,7 +251,7 @@ function QueueSearchDialog({
             </button>
           </div>
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
-            <Loader2 className={`h-6 w-6 ${botOfferAvailable ? '' : 'animate-spin'}`} />
+            <Loader2 className={`h-6 w-6 ${showBotOffer ? '' : 'animate-spin'}`} />
           </div>
           <div className="space-y-1">
             <div className="eyebrow">{queue === 'ranked' ? 'Ranked 1v1' : 'Today’s 1v1'}</div>
@@ -257,7 +262,7 @@ function QueueSearchDialog({
           <div className="subtile rounded-xl px-4 py-2 font-mono text-lg font-extrabold text-ink">
             {(waitedMs / 1000).toFixed(1)}s
             <span className="ml-2 text-xs font-semibold text-ink-3">
-              / {targetSec}s {queue === 'ranked' ? 'human search' : 'bot offer'}
+              / {targetSec}s {queue === 'ranked' ? 'human search' : 'searching'}
             </span>
           </div>
 
@@ -267,7 +272,7 @@ function QueueSearchDialog({
             </div>
           )}
 
-          {botOfferAvailable ? (
+          {showBotOffer ? (
             <div className="flex flex-col gap-2">
               <button
                 type="button"

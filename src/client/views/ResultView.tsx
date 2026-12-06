@@ -2309,7 +2309,9 @@ export function ResultView({
 
             {oppPlayer.isBot && (
               <div className="inline-block rounded-full bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                {match.unrankedBotFallback ? 'Unranked: vs Bot' : 'vs Bot'}
+                {match.unrankedBotFallback && match.mode !== 'duel-daily'
+                  ? 'Unranked: vs Bot'
+                  : 'vs Bot'}
               </div>
             )}
 

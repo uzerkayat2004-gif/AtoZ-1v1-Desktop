@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MATCHMAKING_CONFIG } from '../../src/shared/config';
+import { ELO_CONFIG, MATCHMAKING_CONFIG } from '../../src/shared/config';
 import type {
   MatchState,
   QueueParticipant,
@@ -162,9 +162,9 @@ export class MatchmakerDO extends DurableObject<Env> {
       matchId,
       mode,
       queueOrigin: queue,
-      unrankedBotFallback: true,
+      unrankedBotFallback: queue === 'ranked' && participant.rating >= ELO_CONFIG.botCutoffElo,
       players: [participant, bot],
-      startImmediately: !isAway,
+      startImmediately: false,
       ...(isAway ? { awayBy: { [participant.userId]: true } } : {}),
     };
     const stub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
@@ -336,7 +336,7 @@ export class MatchmakerDO extends DurableObject<Env> {
       await this.persist();
       await this.scheduleNextBotAlarm();
       const resp: QueueStatusResponse = {
-        status: waitedMs >= 4500 ? 'bot-available' : 'queued',
+        status: waiter.queue !== 'duel-daily' && waitedMs >= 4500 ? 'bot-available' : 'queued',
         queue: waiter.queue,
         waitedMs,
       };
