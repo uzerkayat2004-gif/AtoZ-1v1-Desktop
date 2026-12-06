@@ -330,8 +330,8 @@ export function HomeView({
 
   return (
     <div className="relative z-10 flex h-dvh w-full flex-row overflow-hidden">
-      {/* Desktop Left Sidebar */}
-      <aside className="flex h-full w-60 lg:w-64 shrink-0 flex-col p-3">
+      {/* Desktop Left Sidebar (collapses to compact top nav on narrow viewports < md) */}
+      <aside className="hidden md:flex h-full w-60 lg:w-64 shrink-0 flex-col p-3">
         <div className="glass-dock flex h-full flex-col justify-between overflow-y-auto rounded-3xl p-3.5">
           <div className="space-y-4">
             <div className="px-1 pt-1">
@@ -520,15 +520,41 @@ export function HomeView({
 
       {/* Right Column: Persistent Desktop Top Bar + Scrollable Main Content */}
       <div className="flex min-w-0 flex-1 flex-col h-full overflow-x-hidden">
+        {/* Compact mobile/narrow tab bar (< 768px) */}
+        <nav
+          className="flex md:hidden items-center justify-between gap-1 overflow-x-auto border-b border-line/60 px-2 py-1.5"
+          aria-label="Primary navigation"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = activeTab === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  active
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-ink-2 hover:bg-black/5 dark:hover:bg-white/5'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
         {/* Desktop Persistent Top Bar */}
         <div
-          className="today-desktop-topbar flex items-center justify-between gap-3 border-b border-line/60 px-6 py-2 lg:px-8"
+          className="today-desktop-topbar flex items-center justify-between gap-2 border-b border-line/60 px-3 py-2 sm:px-6 lg:px-8"
           data-testid="desktop-top-bar"
         >
-          <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/70 px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink-2 dark:bg-[#1E1D1B]">
-              <span>🎙️</span>
-              <span className="whitespace-nowrap">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-xs font-semibold text-ink-3">
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line bg-white/70 px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink-2 dark:bg-[#1E1D1B]">
+              <span className="shrink-0">🎙️</span>
+              <span className="truncate">
                 {announcerName} · {announcerArchetype}
               </span>
             </span>
