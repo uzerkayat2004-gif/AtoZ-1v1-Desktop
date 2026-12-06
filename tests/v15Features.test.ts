@@ -19,25 +19,23 @@ import {
 import { SoundEngine, resolveResultVoicePriority } from '../src/client/engine/soundEngine';
 
 describe('AtoZ v0.0.15 — 8-character voice pack, no-repeat, music toggle & timezones', () => {
-  it('defines 8 core announcer/boss/gremlin voices plus dedicated friend trash-talk sprite (9 total)', () => {
-    expect(VOICE_CHARACTERS).toHaveLength(9);
-    const core = VOICE_CHARACTERS.filter((c) => c.role !== 'friend');
-    expect(core).toHaveLength(8);
-    const males = core.filter((c) => c.gender === 'male');
-    const females = core.filter((c) => c.gender === 'female');
+  it('defines 7 distinct ElevenLabs male & female voice actors rotating across days', () => {
+    expect(VOICE_CHARACTERS).toHaveLength(7);
+    const males = VOICE_CHARACTERS.filter((c) => c.gender === 'male');
+    const females = VOICE_CHARACTERS.filter((c) => c.gender === 'female');
     expect(males).toHaveLength(4);
-    expect(females).toHaveLength(4);
-    expect(DAILY_ANNOUNCER_IDS).toHaveLength(6);
+    expect(females).toHaveLength(3);
+    expect(DAILY_ANNOUNCER_IDS).toHaveLength(7);
 
-    const seenSixDays = new Set<string>();
-    for (let d = 1; d <= 6; d++) {
+    const seenSevenDays = new Set<string>();
+    for (let d = 1; d <= 7; d++) {
       const dayKey = `2026-12-0${d}`;
-      seenSixDays.add(getDailyAnnouncerForDay(dayKey).id);
+      seenSevenDays.add(getDailyAnnouncerForDay(dayKey).id);
     }
-    expect(seenSixDays.size).toBe(6);
+    expect(seenSevenDays.size).toBe(7);
   });
 
-  it('ships normalized voice sprite pack with >= 8 lines per event, friend taunts, and all explainers', () => {
+  it('ships normalized ElevenLabs voice sprite pack with mixed male+female lines per event, friend taunts, and all explainers', () => {
     const voiceRoot = path.resolve(process.cwd(), 'public', 'audio', 'voice');
     const manifestPath = path.join(voiceRoot, 'manifest.json');
     expect(fs.existsSync(manifestPath)).toBe(true);
@@ -53,12 +51,13 @@ describe('AtoZ v0.0.15 — 8-character voice pack, no-repeat, music toggle & tim
         startMs: number;
         durationMs: number;
         caption: string;
+        gender: string;
         available: boolean;
       }>;
     };
 
-    expect(manifest.provider).toBe('deepgram-flux-tts-v2');
-    expect(manifest.cast).toHaveLength(9);
+    expect(manifest.provider).toBe('elevenlabs-multilingual-v2');
+    expect(manifest.cast).toHaveLength(7);
     for (const c of manifest.cast) {
       const mp3Abs = path.resolve(process.cwd(), 'public', c.file);
       expect(fs.existsSync(mp3Abs)).toBe(true);
@@ -67,7 +66,8 @@ describe('AtoZ v0.0.15 — 8-character voice pack, no-repeat, music toggle & tim
 
     expect(manifest.entries.every((e) => e.available && e.caption.trim().length > 0)).toBe(true);
 
-    const required8PerAnnouncer = [
+    const mixedCategories = [
+      'taunt_start',
       'hype_win',
       'roast_lost_player',
       'roast_lost_bot',
@@ -78,41 +78,23 @@ describe('AtoZ v0.0.15 — 8-character voice pack, no-repeat, music toggle & tim
       'roast_close_loss',
       'roast_solo_fail',
       'roast_sudden_death',
+      'hype_rank1',
+      'hype_top5',
     ];
-    for (const annId of DAILY_ANNOUNCER_IDS) {
-      for (const cat of required8PerAnnouncer) {
-        const count = manifest.entries.filter(
-          (e) => e.characterId === annId && e.category === cat
-        ).length;
-        expect(count, `${annId}:${cat}`).toBeGreaterThanOrEqual(8);
-      }
-      expect(
-        manifest.entries.some(
-          (e) => e.characterId === annId && e.category === 'welcome_first_visit'
-        )
-      ).toBe(true);
+    for (const cat of mixedCategories) {
+      const pool = manifest.entries.filter((e) => e.category === cat);
+      expect(pool.length, cat).toBeGreaterThanOrEqual(6);
+      expect(pool.some((e) => e.gender === 'male'), `${cat} male`).toBe(true);
+      expect(pool.some((e) => e.gender === 'female'), `${cat} female`).toBe(true);
     }
+    expect(manifest.entries.filter((e) => e.category === 'welcome_first_visit').length).toBeGreaterThanOrEqual(2);
 
-    // Dedicated Boss (AURA-9) & Gremlin lines
-    expect(
-      manifest.entries.filter((e) => e.characterId === 'aura9' && e.category === 'boss_win').length
-    ).toBeGreaterThanOrEqual(8);
-    expect(
-      manifest.entries.filter((e) => e.characterId === 'aura9' && e.category === 'boss_lose').length
-    ).toBeGreaterThanOrEqual(8);
-    expect(
-      manifest.entries.filter((e) => e.characterId === 'gremlin' && e.category === 'gremlin_win')
-        .length
-    ).toBeGreaterThanOrEqual(8);
-    expect(
-      manifest.entries.filter((e) => e.characterId === 'gremlin' && e.category === 'gremlin_lose')
-        .length
-    ).toBeGreaterThanOrEqual(8);
-    expect(
-      manifest.entries.some(
-        (e) => e.characterId === 'gremlin' && e.category === 'explain_troll_daily'
-      )
-    ).toBe(true);
+    // Boss & Gremlin lines
+    expect(manifest.entries.filter((e) => e.category === 'boss_win').length).toBeGreaterThanOrEqual(4);
+    expect(manifest.entries.filter((e) => e.category === 'boss_lose').length).toBeGreaterThanOrEqual(4);
+    expect(manifest.entries.filter((e) => e.category === 'gremlin_win').length).toBeGreaterThanOrEqual(4);
+    expect(manifest.entries.filter((e) => e.category === 'gremlin_lose').length).toBeGreaterThanOrEqual(4);
+    expect(manifest.entries.some((e) => e.category === 'explain_troll_daily')).toBe(true);
 
     // Every active challenge rule maps to an available explainer
     expect(resolveSoloExplainerCategory('beat-the-clock')).toBe('explain_solo_beat_the_clock');

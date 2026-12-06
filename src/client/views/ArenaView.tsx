@@ -455,6 +455,7 @@ function ArenaRoundRunner({
   const [waitingOpponentBanner, setWaitingOpponentBanner] = useState<string | null>(null);
   const [clickOnlyBlockedBanner, setClickOnlyBlockedBanner] = useState<string | null>(null);
   const clickOnlyBannerTimerRef = useRef<number | null>(null);
+  const clickOnlyVoiceCooldownRef = useRef<number>(0);
   const usedPointerInputRef = useRef(false);
   const usedKeyboardInputRef = useRef(false);
   const [submittedTimeMs, setSubmittedTimeMs] = useState<number | null>(null);
@@ -3007,6 +3008,11 @@ function ArenaRoundRunner({
 
   const showClickOnlyKeyboardWarning = useCallback(() => {
     setClickOnlyBlockedBanner('Real keyboard is off. Click the keys on screen.');
+    const now = Date.now();
+    if (now - clickOnlyVoiceCooldownRef.current > 3500) {
+      clickOnlyVoiceCooldownRef.current = now;
+      void soundEngine.playVoiceLine('mouse_only_keyboard_off');
+    }
     if (clickOnlyBannerTimerRef.current !== null) {
       window.clearTimeout(clickOnlyBannerTimerRef.current);
     }

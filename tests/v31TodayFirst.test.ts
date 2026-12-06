@@ -223,22 +223,20 @@ describe('v0.0.31 Part 6 — Countdown "GO!" audio cutoff fix & sprite padding',
     return { sources, gains };
   }
 
-  it('adds +120ms tail pad and 30ms fade-out cleanly inside the 160ms sprite gap for all 9 cast voices', () => {
+  it('adds +120ms tail pad and 30ms fade-out cleanly inside the 180ms sprite gap for all 7 cast voices', () => {
     expect(SPRITE_TAIL_PAD_SEC).toBe(0.12);
     expect(SPRITE_END_FADE_SEC).toBe(0.03);
 
-    // Verify all 9 cast voices exist in manifest and every clip has >= 120ms gap before next clip
+    // Verify all 7 ElevenLabs cast voices exist in manifest and every clip has >= 120ms gap before next clip
     const castIds = VOICE_CHARACTERS.map((c) => c.id);
     expect(castIds).toEqual([
-      'kai',
-      'vex',
-      'rex',
-      'jade',
-      'koa',
-      'sunny',
-      'aura9',
-      'gremlin',
-      'friend',
+      'announcer',
+      'cohost',
+      'roaster',
+      'trashtalker',
+      'hypeman',
+      'hypequeen',
+      'coach',
     ]);
 
     for (const charId of castIds) {
@@ -281,11 +279,9 @@ describe('v0.0.31 Part 6 — Countdown "GO!" audio cutoff fix & sprite padding',
     engineInternals.sfxBuffers.set('key_correct_2', fakeSfxBuf);
     engineInternals.sfxBuffers.set('key_correct_3', fakeSfxBuf);
 
+    const goEntry = MANIFEST.entries.find((e) => e.category === 'countdown_go' && e.available)!;
+    engineInternals.voiceBuffers.set(goEntry.file, fakeSpriteBuf);
     for (const announcer of DAILY_ANNOUNCER_IDS) {
-      const goEntry = MANIFEST.entries.find(
-        (e) => e.characterId === announcer && e.category === 'countdown_go'
-      )!;
-      engineInternals.voiceBuffers.set(goEntry.file, fakeSpriteBuf);
       engine.setActiveAnnouncer(announcer);
 
       sources.length = 0;
@@ -338,7 +334,7 @@ describe('v0.0.31 Part 6 — Countdown "GO!" audio cutoff fix & sprite padding',
     };
     engineInternals.voiceManifest = MANIFEST.entries;
     const goEntry = MANIFEST.entries.find(
-      (e) => e.characterId === 'kai' && e.category === 'countdown_go'
+      (e) => e.characterId === 'announcer' && e.category === 'countdown_go'
     )!;
     const fakeSfxBuf = { duration: 0.65, length: 28665, numberOfChannels: 1, sampleRate: 44100 } as AudioBuffer;
     const fakeSpriteBuf = { duration: 450, length: 450 * 44100, numberOfChannels: 1, sampleRate: 44100 } as AudioBuffer;
@@ -348,7 +344,7 @@ describe('v0.0.31 Part 6 — Countdown "GO!" audio cutoff fix & sprite padding',
     engineInternals.sfxBuffers.set('key_correct_3', fakeSfxBuf);
     engineInternals.voiceBuffers.set(goEntry.file, fakeSpriteBuf);
 
-    engine.setActiveAnnouncer('kai');
+    engine.setActiveAnnouncer('announcer');
     engine.playCountdownTick(0, 'clicky');
     expect(engine.hasActiveCountdownGo()).toBe(true);
 
@@ -428,7 +424,7 @@ describe('v0.0.31 Parts 4 & 5 — Richer feed card helpers & round/match result 
     });
   });
 
-  it('verifies all round 1..5 and match win/lose voice clips exist across all 6 daily announcers', () => {
+  it('verifies all round 1..5 and match win/lose voice clips exist in the ElevenLabs manifest', () => {
     expect(resolveRoundResultVoiceCategory(1, 'win')).toBe('round_1_win');
     expect(resolveRoundResultVoiceCategory(2, 'lose')).toBe('round_2_lose');
     expect(resolveRoundResultVoiceCategory(3, 'draw')).toBe('round_3_draw');
@@ -436,26 +432,18 @@ describe('v0.0.31 Parts 4 & 5 — Richer feed card helpers & round/match result 
     expect(resolveResultVoicePriority({ matchWon: true })?.category).toBe('match_win');
     expect(resolveResultVoicePriority({ matchLost: true })?.category).toBe('match_lose');
 
-    for (const charId of DAILY_ANNOUNCER_IDS) {
-      for (const r of [1, 2, 3, 4, 5]) {
-        for (const outcome of ['win', 'lose', 'draw'] as const) {
-          const cat = resolveRoundResultVoiceCategory(r, outcome);
-          const found = MANIFEST.entries.find(
-            (e) => e.characterId === charId && e.category === cat && e.available
-          );
-          expect(found, `Missing ${cat} for ${charId}`).toBeDefined();
-        }
+    for (const r of [1, 2, 3, 4, 5]) {
+      for (const outcome of ['win', 'lose', 'draw'] as const) {
+        const cat = resolveRoundResultVoiceCategory(r, outcome);
+        const found = MANIFEST.entries.find((e) => e.category === cat && e.available);
+        expect(found, `Missing ${cat}`).toBeDefined();
       }
-      expect(
-        MANIFEST.entries.find(
-          (e) => e.characterId === charId && e.category === 'match_win' && e.available
-        )
-      ).toBeDefined();
-      expect(
-        MANIFEST.entries.find(
-          (e) => e.characterId === charId && e.category === 'match_lose' && e.available
-        )
-      ).toBeDefined();
     }
+    expect(
+      MANIFEST.entries.find((e) => e.category === 'match_win' && e.available)
+    ).toBeDefined();
+    expect(
+      MANIFEST.entries.find((e) => e.category === 'match_lose' && e.available)
+    ).toBeDefined();
   });
 });

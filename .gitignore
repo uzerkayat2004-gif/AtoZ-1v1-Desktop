@@ -8,3 +8,5 @@ coverage
 .devvit
 .wrangler
 *.log
+audio-old/
+.elevenlabs-cache/

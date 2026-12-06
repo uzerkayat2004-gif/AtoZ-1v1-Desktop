@@ -687,11 +687,19 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div
-            className="border-t border-line pt-2 text-center font-mono text-[10px] font-bold text-ink-3"
-            data-testid="app-version-label"
-          >
-            AtoZ 1v1 · v{APP_VERSION}
+          <div className="space-y-1 border-t border-line pt-2 text-center">
+            <div
+              className="font-mono text-[10px] font-bold text-ink-3"
+              data-testid="app-version-label"
+            >
+              AtoZ 1v1 · v{APP_VERSION}
+            </div>
+            <div
+              className="text-[10px] font-medium text-ink-3"
+              data-testid="audio-credits-label"
+            >
+              Voices, SFX &amp; featured music powered by ElevenLabs · Additional tracks CC0 1.0
+            </div>
           </div>
         </div>
       </div>

@@ -3,17 +3,15 @@ import { getRuleById } from './rules';
 import type { DuelDailyKind, SoloDailyKind, TwistId } from './types';
 
 export type VoiceCharacterId =
-  | 'kai'
-  | 'vex'
-  | 'rex'
-  | 'jade'
-  | 'koa'
-  | 'sunny'
-  | 'aura9'
-  | 'gremlin'
-  | 'friend';
+  | 'announcer'
+  | 'cohost'
+  | 'roaster'
+  | 'trashtalker'
+  | 'hypeman'
+  | 'hypequeen'
+  | 'coach';
 
-export type DailyAnnouncerId = 'kai' | 'vex' | 'rex' | 'jade' | 'koa' | 'sunny';
+export type DailyAnnouncerId = VoiceCharacterId;
 
 export type ExplainerChallengeKind = 'solo' | '1v1' | 'twist' | 'troll' | 'cup' | 'custom';
 
@@ -22,105 +20,104 @@ export type VoiceCharacterSpec = {
   name: string;
   gender: 'male' | 'female';
   archetype: string;
-  role: 'daily-announcer' | 'boss' | 'gremlin' | 'friend';
+  role: 'announcer' | 'cohost' | 'roaster' | 'trashtalker' | 'hypeman' | 'hypequeen' | 'coach';
+  voiceId: string;
+  voiceName: string;
   model: string;
   tagline: string;
 };
 
 export const VOICE_CHARACTERS: readonly VoiceCharacterSpec[] = [
   {
-    id: 'kai',
-    name: 'Kai',
+    id: 'announcer',
+    name: 'Announcer',
     gender: 'male',
-    archetype: 'Hype Streamer',
-    role: 'daily-announcer',
-    model: 'flux-cole-en',
-    tagline: 'Chat, clip that! Pure high-voltage esports hype.',
+    archetype: 'Main Announcer',
+    role: 'announcer',
+    voiceId: 'pNInz6obpgDQGcFmaJgB',
+    voiceName: 'Adam - Dominant, Firm',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Big arena energy for rules, countdowns, rounds, and Cup announcements.',
   },
   {
-    id: 'vex',
-    name: 'Vex',
+    id: 'cohost',
+    name: 'Co-Host',
     gender: 'female',
-    archetype: 'Sarcastic Gamer Girl',
-    role: 'daily-announcer',
-    model: 'flux-brooke-en',
-    tagline: 'Deadpan wit and ruthless playful roasts.',
+    archetype: 'Studio Co-Host',
+    role: 'cohost',
+    voiceId: 'Xb7hH8MSUJpSbSDYk0k2',
+    voiceName: 'Alice - Clear, Engaging Educator',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Bright, confident studio host for mode intros, rules, Cup results, and PBs.',
   },
   {
-    id: 'rex',
-    name: 'Rex',
+    id: 'roaster',
+    name: 'Roaster',
     gender: 'male',
-    archetype: 'Dramatic Movie-Trailer Guy',
-    role: 'daily-announcer',
-    model: 'flux-cliff-en',
-    tagline: 'In a world of 26 letters, every typo is cinema.',
+    archetype: 'Sarcastic Roaster & Gremlin',
+    role: 'roaster',
+    voiceId: 'N2lVS1w4EtoT3dr4eOWO',
+    voiceName: 'Callum - Husky Trickster',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Deadpan bot-loss burns and mischievous Daily Troll Gremlin pranks.',
   },
   {
-    id: 'jade',
-    name: 'Jade',
+    id: 'trashtalker',
+    name: 'Trash-Talker',
     gender: 'female',
-    archetype: 'Salty Sore Loser',
-    role: 'daily-announcer',
-    model: 'flux-maeve-en',
-    tagline: 'Always convinced the keyboard is rigged.',
+    archetype: 'Savage Rival',
+    role: 'trashtalker',
+    voiceId: 'FGY2WhTYpPnrIDTdsKH5',
+    voiceName: 'Laura - Enthusiast, Quirky Attitude',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Playful, ruthless 1v1 roasts, timeout chirps, and rematch banter.',
   },
   {
-    id: 'koa',
-    name: 'Koa',
+    id: 'hypeman',
+    name: 'Hype Man',
     gender: 'male',
-    archetype: 'Chill Surfer',
-    role: 'daily-announcer',
-    model: 'flux-drew-en',
-    tagline: 'Laid-back coastal vibes, zero stress, big stoke.',
+    archetype: 'Arena Hype Man',
+    role: 'hypeman',
+    voiceId: 'IKne3meq5aSn9XLyUdCD',
+    voiceName: 'Charlie - Deep, Confident, Energetic',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Loud, high-voltage celebrations for wins, streaks, Top 5, and #1 crowns.',
   },
   {
-    id: 'sunny',
-    name: 'Sunny',
+    id: 'hypequeen',
+    name: 'Hype Queen',
     gender: 'female',
-    archetype: 'Wholesome Cheerleader',
-    role: 'daily-announcer',
-    model: 'flux-meghan-en',
-    tagline: 'Your #1 hype squad captain on every single run.',
+    archetype: 'Hype Captain',
+    role: 'hypequeen',
+    voiceId: 'cgSgspJ2msm6clMCkdW9',
+    voiceName: 'Jessica - Playful, Bright, Warm',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Electric energy for wins, streaks, PBs, and rank promotions.',
   },
   {
-    id: 'aura9',
-    name: 'AURA-9',
-    gender: 'female',
-    archetype: 'Robot Bot-Voice',
-    role: 'boss',
-    model: 'flux-brittany-en',
-    tagline: 'Smug synthetic mainframe running the Daily Bosses.',
-  },
-  {
-    id: 'gremlin',
-    name: 'The Gremlin',
+    id: 'coach',
+    name: 'Coach',
     gender: 'male',
-    archetype: 'Chaos Trickster',
-    role: 'gremlin',
-    model: 'flux-wade-en',
-    tagline: 'Master of Daily Troll pranks and keyboard chaos.',
-  },
-  {
-    id: 'friend',
-    name: 'Rival Voice',
-    gender: 'male',
-    archetype: 'Trash-Talking Friend',
-    role: 'friend',
-    model: 'flux-cole-en',
-    tagline: 'Playful roasts and respect lines for Custom Challenges and Friend 1v1s.',
+    archetype: 'Veteran Coach',
+    role: 'coach',
+    voiceId: 'pqHfZKP75CvOlQylNhV4',
+    voiceName: 'Bill - Wise, Mature, Balanced',
+    model: 'eleven_multilingual_v2',
+    tagline: 'Calm, steady encouragement for near misses and comeback runs.',
   },
 ] as const;
 
 /**
- * Alternates Male / Female every day so players hear one distinct announcer per day.
+ * Full 7-actor cast rotates as featured daily host while each role speaks its dedicated lines.
  */
 export const DAILY_ANNOUNCER_IDS: readonly DailyAnnouncerId[] = [
-  'kai',
-  'vex',
-  'rex',
-  'jade',
-  'koa',
-  'sunny',
+  'announcer',
+  'cohost',
+  'roaster',
+  'trashtalker',
+  'hypeman',
+  'hypequeen',
+  'coach',
 ] as const;
 
 export function getVoiceCharacterById(id: VoiceCharacterId): VoiceCharacterSpec {
@@ -132,7 +129,7 @@ export function getDailyAnnouncerForDay(dayKey: string): VoiceCharacterSpec {
   const idx =
     ((dayNum % DAILY_ANNOUNCER_IDS.length) + DAILY_ANNOUNCER_IDS.length) %
     DAILY_ANNOUNCER_IDS.length;
-  const id = DAILY_ANNOUNCER_IDS[idx] ?? 'kai';
+  const id = DAILY_ANNOUNCER_IDS[idx] ?? 'announcer';
   return getVoiceCharacterById(id);
 }
 
@@ -261,9 +258,8 @@ export type VoiceCategory =
   | 'match_lose'
   | 'mouse_only_keyboard_off';
 
-export const TO_RECORD_VOICE_CATEGORIES: ReadonlySet<VoiceCategory> = new Set([
-  'mouse_only_keyboard_off',
-]);
+/** All voice categories are recorded and voiced in public/audio/voice/manifest.json. */
+export const TO_RECORD_VOICE_CATEGORIES: ReadonlySet<VoiceCategory> = new Set();
 
 export function resolveRoundResultVoiceCategory(
   roundNumber: number,

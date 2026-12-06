@@ -1023,7 +1023,14 @@ export type MyChallengesResponse = {
 };
 
 export type VoiceSessionState = {
-  announcerId: 'kai' | 'vex' | 'rex' | 'jade' | 'koa' | 'sunny';
+  announcerId:
+    | 'announcer'
+    | 'cohost'
+    | 'roaster'
+    | 'trashtalker'
+    | 'hypeman'
+    | 'hypequeen'
+    | 'coach';
   announcerName: string;
   announcerArchetype: string;
   welcomeSeen: boolean;

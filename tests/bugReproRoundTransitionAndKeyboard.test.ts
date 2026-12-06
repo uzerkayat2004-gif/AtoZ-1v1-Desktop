@@ -307,32 +307,25 @@ describe('Regression & Verification Suite: Bug 1, Bug 2 & Bug 3', () => {
     expect(serverReject.unverified).toBe(true);
   });
 
-  it('Bug 2 (Rules & Voice): includes Mouse-only rule text and TO RECORD voice entry that does not play yet', async () => {
-    expect(VOICE_LINES_TO_RECORD).toContainEqual(
-      expect.objectContaining({
-        id: 'mouse_only_keyboard_off',
-        status: 'TO RECORD',
-        text: 'Mouse only. Your keyboard is off.',
-      })
-    );
+  it('Bug 2 (Rules & Voice): includes Mouse-only rule text and voiced mouse_only_keyboard_off clip in ElevenLabs manifest', async () => {
+    expect(VOICE_LINES_TO_RECORD).toHaveLength(0);
 
-    const voiceScripts = fs.readFileSync(
-      path.resolve(process.cwd(), 'scripts', 'voice-scripts.mjs'),
-      'utf8'
+    const manifestPath = path.resolve(process.cwd(), 'public', 'audio', 'voice', 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      entries: Array<{ category: string; caption: string; available: boolean; file: string }>;
+    };
+    const clip = manifest.entries.find(
+      (e) => e.category === 'mouse_only_keyboard_off' && e.available
     );
-    expect(voiceScripts).toContain('TO RECORD');
-    expect(voiceScripts).toContain('Mouse only. Your keyboard is off.');
+    expect(clip).toBeDefined();
+    expect(clip!.caption).toBe('Mouse only. Your keyboard is off.');
+    expect(fs.existsSync(path.resolve(process.cwd(), 'public', clip!.file))).toBe(true);
 
     const modalSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src', 'client', 'components', 'HowToPlayModal.tsx'),
       'utf8'
     );
     expect(modalSrc).toContain("Mouse only. Your real keyboard won&apos;t work in this one.");
-
-    const engine = new SoundEngine();
-    const out = await engine.playVoiceLine('mouse_only_keyboard_off');
-    expect(out.ok).toBe(false);
-    expect(out.error).toBe('to_record');
   });
 
   it('Bug 3 (Troll Key Remapping): mirror, key-swap, and shuffle remap physical QWERTY keys to match on-screen keys while keeping anti-cheat valid', () => {

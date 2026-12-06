@@ -178,17 +178,13 @@ describe('AtoZ v0.0.30 — First-tap feature explainers & cleaner Home', () => {
     };
 
     for (const feature of FEATURE_EXPLAINERS) {
-      for (const charId of DAILY_ANNOUNCER_IDS) {
-        const hit = manifest.entries.find(
-          (e) =>
-            e.characterId === charId &&
-            e.category === feature.explainerClipId &&
-            e.available
-        );
-        expect(hit, `Missing ${feature.explainerClipId} for ${charId}`).toBeDefined();
-        expect(hit!.durationMs).toBeLessThanOrEqual(10_000);
-        expect(feature.explainerScript.toLowerCase()).not.toMatch(/reddit|subreddit/);
-      }
+      const hit = manifest.entries.find(
+        (e) => e.category === feature.explainerClipId && e.available
+      );
+      expect(hit, `Missing ${feature.explainerClipId}`).toBeDefined();
+      expect(hit!.caption).toBe(feature.explainerScript);
+      expect(hit!.durationMs).toBeLessThanOrEqual(10_000);
+      expect(feature.explainerScript.toLowerCase()).not.toMatch(/reddit|subreddit/);
     }
   });
 
@@ -209,70 +205,24 @@ describe('AtoZ v0.0.30 — First-tap feature explainers & cleaner Home', () => {
     expect(homeSource).toContain('Twist, Troll &amp; Daily Cup');
   });
 
-  it('skips legacy explain_feature_ranked audio across all announcers and falls back to Quick Match captions + TO RECORD', async () => {
+  it('voices explain_feature_ranked with ElevenLabs (zero skipped legacy clips or TO RECORD placeholders)', async () => {
     const ranked = getFeatureExplainerById('ranked')!;
     expect(ranked.explainerScript).toBe(
       'Quick Match 1v1. Race another challenger, best of three. Win to climb the ranks.'
     );
     expect(ranked.explainerScript.toLowerCase()).not.toMatch(/reddit/);
-
-    for (const charId of DAILY_ANNOUNCER_IDS) {
-      expect(SKIPPED_LEGACY_VOICE_IDS.has(`${charId}:explain_feature_ranked:1`)).toBe(true);
-    }
-
-    const toRecordEntry = VOICE_LINES_TO_RECORD.find((e) => e.id === 'explain_feature_ranked');
-    expect(toRecordEntry).toEqual({
-      id: 'explain_feature_ranked',
-      status: 'TO RECORD',
-      text: ranked.explainerScript,
-    });
+    expect(SKIPPED_LEGACY_VOICE_IDS.size).toBe(0);
+    expect(VOICE_LINES_TO_RECORD).toHaveLength(0);
 
     const manifestPath = path.resolve(process.cwd(), 'public', 'audio', 'voice', 'manifest.json');
-    const realManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const fetchedUrls: string[] = [];
-
-    vi.stubGlobal('document', { baseURI: 'https://atoz.local/game.html' });
-    vi.stubGlobal('window', { location: { href: 'https://atoz.local/game.html' } });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        fetchedUrls.push(url);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => realManifest,
-        } as Response;
-      })
+    const realManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      entries: Array<{ category: string; caption: string; available: boolean; file: string }>;
+    };
+    const rankedClip = realManifest.entries.find(
+      (e) => e.category === 'explain_feature_ranked' && e.available
     );
-
-    const engine = new SoundEngine();
-    engine.configureMix({
-      masterMuted: false,
-      musicEnabled: false,
-      voiceEnabled: true,
-      voiceVolume: 0.9,
-      captionsEnabled: true,
-    });
-
-    for (const charId of DAILY_ANNOUNCER_IDS) {
-      engine.setActiveAnnouncer(charId);
-      const states: string[] = [];
-      const reasons: Array<string | undefined> = [];
-      const outcome = await engine.playFeatureExplainer('ranked', {
-        suppressCaption: true,
-        onPlaybackState: (state, reason) => {
-          states.push(state);
-          reasons.push(reason);
-        },
-      });
-      expect(outcome.ok).toBe(false);
-      expect(outcome.error).toBe('missing_feature_explainer_clip');
-      expect(outcome.caption).toBe(ranked.explainerScript);
-      expect(states).toEqual(['loading', 'fallback']);
-      expect(reasons[1]).toBe('missing_feature_explainer_clip');
-    }
-
-    expect(fetchedUrls).toEqual(['https://atoz.local/audio/voice/manifest.json']);
+    expect(rankedClip).toBeDefined();
+    expect(rankedClip!.caption).toBe(ranked.explainerScript);
+    expect(fs.existsSync(path.resolve(process.cwd(), 'public', rankedClip!.file))).toBe(true);
   });
 });

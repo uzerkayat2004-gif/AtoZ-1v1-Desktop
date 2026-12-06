@@ -29,7 +29,7 @@ Every daily competition resets at **`00:00 UTC`**.
 - **Rankings & Records:** Daily podiums (`Solo`, `1v1`, `Twist`, `Troll`, `Cup`), Quick Match World/Continent/Country boards, and Records (`Sprint PBs`, `Most Wins`, `Cup Wins`), with labeled bots kept out of Top 3 podiums and Cup crowns.
 - **Shareable `1080×1350` Result Cards:** Uniform **PLAY** (`Play again`, `Boards`, full-width `Back`) and **SHARE** (**Preview Result Card (1080×1350)** with untruncated `Copy image`, `Download`, `Share`) action boxes.
 - **Validation & Retry Protection:** Authoritative keylog replay validation for sequence order, mistake stuns, and all 18 Troll / 10 Twist mechanics; per-race in-flight locks (`finally`-released on errors) preserve Retry Submit while blocking duplicate saves under rapid double-taps, plus Durable Object single-round submission guards in live matches.
-- **Audio, Music & Themes:** 6 CC0 looping background music tracks + **Battle Mode in matches**, DSP SFX, voiced character explainers (captions-only fallback for skipped legacy tracks), Daylight (light) and Carbon (dark) themes across mobile and desktop viewports.
+- **Audio, Music & Themes:** 7-actor male & female voice cast (`Announcer`, `Co-Host`, `Roaster`, `Trash-Talker`, `Hype Man`, `Hype Queen`, `Coach`), custom SFX & result stings, and featured menu/battle music powered by ElevenLabs + 4 additional CC0 looping tracks, Daylight (light) and Carbon (dark) themes across mobile and desktop viewports.
 
 ---
 
@@ -71,4 +71,4 @@ npx --prefix server tsc -p server/tsconfig.json --noEmit
 ## Credits & Licences
 
 - **Repository License:** `BSD-3-Clause` — see [LICENSE](LICENSE).
-- **Audio & Voices:** Original CC0 background music ([assets/music/LICENSES.md](assets/music/LICENSES.md)) & DSP SFX ([CREDITS.md](CREDITS.md)); voices generated with Deepgram Aura/Flux TTS (`public/audio/voice/manifest.json`).
+- **Audio & Voices:** 7-actor voice cast (`270` lines), `14` SFX, `3` result stings, and `2` featured music loops (`chill-lofi`, `battle-mode`) generated with **ElevenLabs** (Starter plan, commercial license included; see [CREDITS.md](CREDITS.md) and [docs/AUDIO_MANIFEST.md](docs/AUDIO_MANIFEST.md)), plus 4 original CC0 1.0 background music tracks ([assets/music/LICENSES.md](assets/music/LICENSES.md)).

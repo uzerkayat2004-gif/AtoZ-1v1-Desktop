@@ -223,12 +223,15 @@ describe('Upgrade 1: Loss taunt non-repeating full-deck rotation', () => {
     expect(isLossVoiceCategory('friend_win')).toBe(true);
     expect(isLossVoiceCategory('hype_win')).toBe(false);
 
-    // 1. Solo failure rotation across every announcer's 8 lines
-    for (const announcer of DAILY_ANNOUNCER_IDS) {
+    // 1. Solo failure rotation across the full mixed male+female pool with zero repeats
+    const soloPoolSize = manifest.entries.filter(
+      (e) => e.category === 'roast_solo_fail' && e.available
+    ).length;
+    expect(soloPoolSize).toBeGreaterThanOrEqual(6);
+    {
       const engine = new SoundEngine();
-      engine.setActiveAnnouncer(announcer);
       const pickedIds: string[] = [];
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < soloPoolSize; i++) {
         const outcome = await engine.playVoiceLine('roast_solo_fail', {
           suppressCaption: true,
           lossDeckContextKey: 'solo:solo-daily:2026-12-05',
@@ -237,13 +240,17 @@ describe('Upgrade 1: Loss taunt non-repeating full-deck rotation', () => {
         expect(SKIPPED_LEGACY_VOICE_IDS.has(outcome.lineId ?? '')).toBe(false);
         pickedIds.push(outcome.lineId!);
       }
-      expect(new Set(pickedIds).size).toBe(8);
+      expect(new Set(pickedIds).size).toBe(soloPoolSize);
     }
 
-    // 2. Boss & Gremlin 8-line pools via new SoundEngine instances (simulating reload)
+    // 2. Boss & Gremlin pools via new SoundEngine instances (simulating reload)
+    const bossPoolSize = manifest.entries.filter(
+      (e) => e.category === 'boss_lose' && e.available
+    ).length;
+    expect(bossPoolSize).toBeGreaterThanOrEqual(4);
     const bossEngine = new SoundEngine();
     const bossIds: string[] = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < bossPoolSize; i++) {
       const outcome = await bossEngine.playVoiceLine('boss_lose', {
         suppressCaption: true,
         lossDeckContextKey: 'twist:2026-12-05',
@@ -251,11 +258,15 @@ describe('Upgrade 1: Loss taunt non-repeating full-deck rotation', () => {
       expect(outcome.ok).toBe(true);
       bossIds.push(outcome.lineId!);
     }
-    expect(new Set(bossIds).size).toBe(8);
+    expect(new Set(bossIds).size).toBe(bossPoolSize);
 
+    const gremlinPoolSize = manifest.entries.filter(
+      (e) => e.category === 'gremlin_lose' && e.available
+    ).length;
+    expect(gremlinPoolSize).toBeGreaterThanOrEqual(4);
     const gremlinEngine = new SoundEngine();
     const gremlinIds: string[] = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < gremlinPoolSize; i++) {
       const outcome = await gremlinEngine.playVoiceLine('gremlin_lose', {
         suppressCaption: true,
         lossDeckContextKey: 'troll:2026-12-05',
@@ -263,7 +274,7 @@ describe('Upgrade 1: Loss taunt non-repeating full-deck rotation', () => {
       expect(outcome.ok).toBe(true);
       gremlinIds.push(outcome.lineId!);
     }
-    expect(new Set(gremlinIds).size).toBe(8);
+    expect(new Set(gremlinIds).size).toBe(gremlinPoolSize);
 
     // 3. Friend loss taunt via SoundEngine plays initialWinId on loss #1 then rotates across 20 lines
     const friendEngine = new SoundEngine();

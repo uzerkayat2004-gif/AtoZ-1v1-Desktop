@@ -17,7 +17,7 @@ export type MusicTrackSpec = {
   durationSec: number;
   bpm: number;
   author: string;
-  license: 'CC0 1.0';
+  license: 'CC0 1.0' | 'ElevenLabs Commercial';
 };
 
 export const DEFAULT_MUSIC_TRACK_ID: PlayableMusicTrackId = 'chill-lofi';
@@ -30,10 +30,10 @@ export const MUSIC_TRACKS: readonly MusicTrackSpec[] = [
     mood: 'Warm · Mellow',
     description: 'Mellow electric keys and dusty soft groove.',
     file: 'audio/music/chill-lofi.mp3',
-    durationSec: 63.16,
-    bpm: 76,
-    author: 'uzerkayat2004-gif (AtoZ 1v1)',
-    license: 'CC0 1.0',
+    durationSec: 30,
+    bpm: 78,
+    author: 'ElevenLabs Music (AtoZ 1v1)',
+    license: 'ElevenLabs Commercial',
   },
   {
     id: 'synthwave-drive',
@@ -74,10 +74,10 @@ export const MUSIC_TRACKS: readonly MusicTrackSpec[] = [
     mood: 'High Energy · Intense',
     description: 'Fast octave synth pulse built for high-stakes races.',
     file: 'audio/music/battle-mode.mp3',
-    durationSec: 64.86,
-    bpm: 148,
-    author: 'uzerkayat2004-gif (AtoZ 1v1)',
-    license: 'CC0 1.0',
+    durationSec: 30,
+    bpm: 142,
+    author: 'ElevenLabs Music (AtoZ 1v1)',
+    license: 'ElevenLabs Commercial',
   },
   {
     id: 'lobby',

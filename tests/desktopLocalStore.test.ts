@@ -31,22 +31,22 @@ describe('Desktop Standalone Store, Voice Catalog Filtering & Anti-Cheat', () =>
     });
   });
 
-  it('keeps manifest.json intact on disk while skipping the 10 legacy Reddit voice lines via voiceCatalog', () => {
+  it('ships the full ElevenLabs 7-actor manifest with zero skipped legacy lines and zero platform mentions', () => {
     const manifestPath = path.resolve(process.cwd(), 'public', 'audio', 'voice', 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      provider: string;
+      cast: Array<{ id: string }>;
       entries: Array<{ id: string }>;
     };
-    expect(manifest.entries.length).toBe(1153);
-    expect(VOICE_LINES.length).toBe(1153);
-    expect(SKIPPED_LEGACY_VOICE_IDS.size).toBe(10);
-
-    for (const id of SKIPPED_LEGACY_VOICE_IDS) {
-      expect(isSkippedLegacyVoiceId(id)).toBe(true);
-    }
-    expect(isSkippedLegacyVoiceId('kai_intro_classic_1')).toBe(false);
+    expect(manifest.provider).toBe('elevenlabs-multilingual-v2');
+    expect(manifest.cast).toHaveLength(7);
+    expect(manifest.entries.length).toBe(270);
+    expect(VOICE_LINES.length).toBe(270);
+    expect(SKIPPED_LEGACY_VOICE_IDS.size).toBe(0);
+    expect(isSkippedLegacyVoiceId('announcer:explain_solo_classic_sprint:1')).toBe(false);
 
     for (const line of VOICE_LINES) {
-      expect(line.text.toLowerCase()).not.toMatch(/reddit|subreddit|snoo/);
+      expect(line.text.toLowerCase()).not.toMatch(/reddit|subreddit|snoo|devvit/);
     }
   });
 

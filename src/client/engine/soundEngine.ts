@@ -321,7 +321,7 @@ export class SoundEngine {
   private voicePreloading = false;
   private voiceManifest: VoiceManifestEntry[] | null = null;
   private voiceLoadPromise: Promise<void> | null = null;
-  private activeAnnouncerId: DailyAnnouncerId = 'kai';
+  private activeAnnouncerId: DailyAnnouncerId = 'announcer';
   private recentLineIds: string[] = [];
 
   private currentMusicSource: AudioBufferSourceNode | null = null;
@@ -406,9 +406,7 @@ export class SoundEngine {
 
   setActiveDayKey(dayKey: string): void {
     const char = getDailyAnnouncerForDay(dayKey);
-    if (char.id !== 'aura9' && char.id !== 'gremlin' && char.id !== 'friend') {
-      this.activeAnnouncerId = char.id;
-    }
+    this.activeAnnouncerId = char.id;
   }
 
   getTrashTalkMuted(): boolean {
@@ -955,7 +953,11 @@ export class SoundEngine {
     const entries = await this.ensureVoiceManifestLoaded();
     const avail = entries.filter((e) => e.available);
     const hasCharacterTags = avail.some((e) => Boolean(e.characterId));
-    const priorityChars = new Set<VoiceCharacterId>([this.activeAnnouncerId]);
+    const priorityChars = new Set<VoiceCharacterId>([
+      'announcer',
+      'cohost',
+      this.activeAnnouncerId,
+    ]);
 
     // Deduplicate audio sprite files and preload today's announcer + Boss + Gremlin immediately
     const uniqueFiles = new Map<string, boolean>();
@@ -1000,9 +1002,6 @@ export class SoundEngine {
     const targetFiles = new Map<string, boolean>();
     for (const e of entries) {
       if (!e.available || !clipCategories.has(e.category)) continue;
-      if (e.characterId && e.characterId !== this.activeAnnouncerId && e.characterId !== 'gremlin') {
-        continue;
-      }
       if (!targetFiles.has(e.file)) {
         targetFiles.set(e.file, typeof e.startMs !== 'number');
       }
@@ -1894,11 +1893,8 @@ export class SoundEngine {
     return this.voiceManifest ?? [];
   }
 
-  private resolveCharacterForCategory(category: VoiceCategory): VoiceCharacterId {
-    if (category === 'boss_win' || category === 'boss_lose') return 'aura9';
-    if (category.startsWith('gremlin_') || category === 'explain_troll_daily') return 'gremlin';
-    if (category.startsWith('friend_')) return 'friend';
-    return this.activeAnnouncerId;
+  private resolveCharacterForCategory(_category: VoiceCategory): VoiceCharacterId | undefined {
+    return undefined;
   }
 
   /**
@@ -1922,20 +1918,21 @@ export class SoundEngine {
     }
 
     const clipCategory = rule.explainerClipId as VoiceCategory;
-    const targetChar: VoiceCharacterId =
-      rule.voiceCharacter === 'gremlin' ? 'gremlin' : this.activeAnnouncerId;
-
     const entries = await this.ensureVoiceManifestLoaded();
-    const exactMatch = entries.find(
-      (e) => e.category === clipCategory && e.characterId === targetChar && e.available
-    );
+    const exactMatch =
+      entries.find(
+        (e) =>
+          e.category === clipCategory &&
+          e.characterId === this.activeAnnouncerId &&
+          e.available
+      ) ?? entries.find((e) => e.category === clipCategory && e.available);
     if (!exactMatch) {
       // Runtime guard: show caption text only, ZERO voice, never play another rule's clip!
       this.emitCaption(clipCategory, rule.explainerScript, 4200, {
         skippable: opts?.skippable ?? true,
       });
       console.warn(
-        `[voice] Missing explainer clip for ruleId=${ruleId} clip=${clipCategory} char=${targetChar}; showing text caption only.`
+        `[voice] Missing explainer clip for ruleId=${ruleId} clip=${clipCategory}; showing text caption only.`
       );
       return {
         ok: false,
@@ -1947,7 +1944,7 @@ export class SoundEngine {
     }
 
     return this.playVoiceLine(clipCategory, {
-      characterIdOverride: targetChar,
+      ...(exactMatch.characterId ? { characterIdOverride: exactMatch.characterId } : {}),
       captionOverride: rule.explainerScript,
       skippable: opts?.skippable ?? true,
     });
@@ -1975,10 +1972,7 @@ export class SoundEngine {
       const rule = getRuleById(ruleId);
       if (!rule) continue;
       const clipCategory = rule.explainerClipId as VoiceCategory;
-      const targetChar: VoiceCharacterId =
-        rule.voiceCharacter === 'gremlin' ? 'gremlin' : this.activeAnnouncerId;
       const outcome = await this.playVoiceLine(clipCategory, {
-        characterIdOverride: targetChar,
         captionOverride: rule.explainerScript,
         suppressCaption: opts?.suppressCaption,
         skippable: opts?.skippable ?? true,
@@ -2004,7 +1998,6 @@ export class SoundEngine {
     const category = resolveRoundResultVoiceCategory(roundNumber, outcome);
     const clampedRound = Math.max(1, Math.min(5, Math.floor(roundNumber)));
     return this.playVoiceLine(category, {
-      characterIdOverride: this.activeAnnouncerId,
       suppressCaption: true,
       skippable: true,
       ...(outcome === 'lose' ? { lossDeckContextKey: `match-round:${clampedRound}` } : {}),
@@ -2012,7 +2005,7 @@ export class SoundEngine {
   }
 
   /**
-   * v0.0.30: Plays the voice explainer clip for a Home/Modes feature using today's daily announcer.
+   * v0.0.30: Plays the voice explainer clip for a Home/Modes feature.
    * Respects masterMuted (returns muted outcome with zero audio playback so card shows text only).
    * Daily Cup reuses `explain_cup_daily`.
    */
@@ -2047,12 +2040,15 @@ export class SoundEngine {
       };
     }
 
-    const targetChar: VoiceCharacterId = this.activeAnnouncerId;
     opts?.onPlaybackState?.('loading');
     const entries = await this.ensureVoiceManifestLoaded();
-    const exactMatch = entries.find(
-      (e) => e.category === clipCategory && e.characterId === targetChar && e.available
-    );
+    const exactMatch =
+      entries.find(
+        (e) =>
+          e.category === clipCategory &&
+          e.characterId === this.activeAnnouncerId &&
+          e.available
+      ) ?? entries.find((e) => e.category === clipCategory && e.available);
     if (!exactMatch) {
       opts?.onPlaybackState?.('fallback', 'missing_feature_explainer_clip');
       return {
@@ -2065,7 +2061,7 @@ export class SoundEngine {
     }
 
     return this.playVoiceLine(clipCategory, {
-      characterIdOverride: targetChar,
+      ...(exactMatch.characterId ? { characterIdOverride: exactMatch.characterId } : {}),
       captionOverride: feature.explainerScript,
       suppressCaption: opts?.suppressCaption ?? true,
       skippable: true,
@@ -2075,7 +2071,7 @@ export class SoundEngine {
   }
 
   /**
-   * Section 5: Plays a pre-generated Friend Trash Talk line from the `friend` sprite.
+   * Section 5: Plays a pre-generated Friend Trash Talk line from the ElevenLabs cast.
    * Respects the opponent's one-tap "Mute trash talk" toggle in localStorage.
    * Displays `{senderUsername} says: "{line}"` with optional text-only customNote underneath.
    */
@@ -2102,7 +2098,6 @@ export class SoundEngine {
     const caption = `${senderUsername} says: "${taunt.text}"`;
     const note = customNote?.trim() || undefined;
     return this.playVoiceLine(taunt.category, {
-      characterIdOverride: 'friend',
       tauntIdOverride: taunt.id,
       captionOverride: caption,
       customNote: note,
@@ -2137,13 +2132,7 @@ export class SoundEngine {
         import('../../shared/lossTauntDeck'),
       ]);
     const manifestWinIds = entries
-      .filter(
-        (e) =>
-          e.category === 'friend_win' &&
-          (!e.characterId || e.characterId === 'friend') &&
-          e.available &&
-          e.tauntId
-      )
+      .filter((e) => e.category === 'friend_win' && e.available && e.tauntId)
       .map((e) => e.tauntId!);
     const allowedIds =
       manifestWinIds.length > 0
@@ -2163,7 +2152,6 @@ export class SoundEngine {
     const caption = `${params.senderUsername} says: "${resolved.taunt.text}"`;
     const note = resolved.usedInitialPick ? params.customNote?.trim() || undefined : undefined;
     const outcome = await this.playVoiceLine('friend_win', {
-      characterIdOverride: 'friend',
       tauntIdOverride: resolved.taunt.id,
       captionOverride: caption,
       customNote: note,
@@ -2188,7 +2176,6 @@ export class SoundEngine {
       return { ok: false, category: 'friend_intro', file: 'none', error: 'unknown_taunt_id' };
     }
     return this.playVoiceLine(taunt.category, {
-      characterIdOverride: 'friend',
       tauntIdOverride: taunt.id,
       captionOverride: `"${taunt.text}"`,
       skippable: true,
@@ -2279,11 +2266,14 @@ export class SoundEngine {
       return { ok: false, category, file: 'none', error: 'no_manifest_entries' };
     }
 
-    // Lock daily announcer (or dedicated Boss/Gremlin/Friend voice) when character metadata is present
+    // Filter to a specific character only when explicitly requested; otherwise pick across the
+    // full role-assigned category pool (mixing male + female actors with non-repeating rotation).
     const targetChar = opts?.characterIdOverride ?? this.resolveCharacterForCategory(category);
-    const charPool = pool.filter((e) => e.characterId === targetChar);
-    if (charPool.length > 0) {
-      pool = charPool;
+    if (targetChar) {
+      const charPool = pool.filter((e) => e.characterId === targetChar);
+      if (charPool.length > 0) {
+        pool = charPool;
+      }
     }
     if (opts?.tauntIdOverride) {
       const exactTaunt = pool.filter((e) => e.tauntId === opts.tauntIdOverride);
@@ -2306,7 +2296,7 @@ export class SoundEngine {
     // Full-deck no-repeat rotation for losing lines per (challenge/mode + voice);
     // keep the recent-5 exclusion for non-loss lines and skip tracking for countdown ticks.
     const entryKey = (e: VoiceManifestEntry): string =>
-      e.id ?? e.tauntId ?? `${e.file}#${e.startMs ?? 0}`;
+      e.tauntId ?? e.id ?? `${e.file}#${e.startMs ?? 0}`;
     const shouldRotateLossDeck =
       !isCountdownLine && !opts?.tauntIdOverride && isLossVoiceCategory(category);
     const lossDeckMod = shouldRotateLossDeck ? await import('../../shared/lossTauntDeck') : null;
@@ -2317,7 +2307,7 @@ export class SoundEngine {
       ? lossDeckMod.prepareLossLineFromDeck({
           contextKey: opts?.lossDeckContextKey ?? `mode:${category}`,
           category,
-          voiceId: targetChar,
+          voiceId: targetChar ?? 'cast',
           availableLineIds: pool.map(entryKey),
         })
       : null;
@@ -2592,12 +2582,8 @@ export class SoundEngine {
         !e.category.startsWith('explain_') &&
         e.category !== 'welcome_first_visit'
     );
-    const charFiltered = nonCountdown.filter(
-      (e) => !e.characterId || e.characterId === this.activeAnnouncerId
-    );
-    const basePool = charFiltered.length > 0 ? charFiltered : nonCountdown;
-    const spoken = basePool.filter((e) => e.available);
-    const pool = spoken.length > 0 ? spoken : basePool;
+    const spoken = nonCountdown.filter((e) => e.available);
+    const pool = spoken.length > 0 ? spoken : nonCountdown;
     const pick = pool[Math.floor(Math.random() * pool.length)];
     const cat: VoiceCategory = pick?.category ?? 'taunt_start';
     return this.playVoiceLine(cat);

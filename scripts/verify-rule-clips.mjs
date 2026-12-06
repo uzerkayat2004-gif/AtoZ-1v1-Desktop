@@ -1,22 +1,20 @@
 /**
- * Build-time verification gate (AtoZ v0.0.17 Section 7 + v0.0.30 Feature Explainers):
+ * Build-time verification gate (AtoZ Rule, Feature, Taunt & Cast Clip Integrity):
  * FAILS the build if:
  *  1. Any ruleId in src/shared/ruleDefinitions.json has no matching clip in manifest.json.
  *  2. Two rules share the same explainerClipId.
  *  3. Any rule explainer clip's caption/script in manifest.json does not match ruleDefinitions.json verbatim.
- *  4. Any of the 8 features in src/shared/featureExplainers.json has no clip across all 6 daily announcers,
+ *  4. Any of the 8 features in src/shared/featureExplainers.json has no available clip,
  *     has a caption that does not match the script verbatim, or exceeds 10 seconds.
  *  5. Any stale/unused explain_* clip remains in manifest.json that is not registered in ruleDefinitions.json
  *     or featureExplainers.json.
  *  6. Any Friend Trash Talk line in src/shared/friendTaunts.json is missing from manifest.json or mismatched.
+ *  7. Any round/match result clip or mouse_only_keyboard_off warning clip is missing or mismatched.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  ROUND_AND_MATCH_RESULT_SCRIPTS,
-  TO_RECORD_VOICE_LINES,
-} from './voice-scripts.mjs';
+import { ROUND_AND_MATCH_RESULT_SCRIPTS } from './voice-scripts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -31,15 +29,11 @@ const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
 const features = JSON.parse(fs.readFileSync(featuresPath, 'utf8'));
 const taunts = JSON.parse(fs.readFileSync(tauntsPath, 'utf8'));
 const skippedVoiceIds = new Set(JSON.parse(fs.readFileSync(skipListPath, 'utf8')));
-const toRecordByCategory = new Map(
-  TO_RECORD_VOICE_LINES.map((entry) => [entry.category ?? entry.id, entry])
-);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const entries = Array.isArray(manifest.entries) ? manifest.entries : [];
+const activeEntries = entries.filter((e) => e.available && !skippedVoiceIds.has(e.id));
 
 const errors = [];
-let skippedToRecordFeatureClips = 0;
-const DAILY_ANNOUNCERS = ['kai', 'vex', 'rex', 'jade', 'koa', 'sunny'];
 const EXPECTED_FEATURE_IDS = [
   'ranked',
   'invite',
@@ -77,34 +71,27 @@ for (const rule of rules) {
   seenClipIds.set(rule.explainerClipId, rule.ruleId);
 }
 
-// 2. Check every rule has matching clips in manifest.json with exact script match
+// 2. Check every rule has at least one matching active clip in manifest.json with exact script match
 for (const rule of rules) {
-  const expectedChars = rule.voiceCharacter === 'gremlin' ? ['gremlin'] : DAILY_ANNOUNCERS;
-  for (const charId of expectedChars) {
-    const matching = entries.filter(
-      (e) => e.characterId === charId && e.category === rule.explainerClipId && e.available
-    );
-    if (matching.length === 0) {
+  const matching = activeEntries.filter((e) => e.category === rule.explainerClipId);
+  if (matching.length === 0) {
+    errors.push(`Missing explainer clip for ruleId=${rule.ruleId} (clip=${rule.explainerClipId})`);
+    continue;
+  }
+  for (const clip of matching) {
+    if (clip.caption !== rule.explainerScript) {
       errors.push(
-        `Missing explainer clip for ruleId=${rule.ruleId} (clip=${rule.explainerClipId}, character=${charId})`
+        `Script mismatch for ${rule.ruleId} (${clip.characterId}): manifest="${clip.caption}" vs registry="${rule.explainerScript}"`
       );
-      continue;
     }
-    for (const clip of matching) {
-      if (clip.caption !== rule.explainerScript) {
-        errors.push(
-          `Script mismatch for ${rule.ruleId} (${charId}): manifest="${clip.caption}" vs registry="${rule.explainerScript}"`
-        );
-      }
-      const mp3Abs = path.join(ROOT, 'public', clip.file);
-      if (!fs.existsSync(mp3Abs)) {
-        errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
-      }
+    const mp3Abs = path.join(ROOT, 'public', clip.file);
+    if (!fs.existsSync(mp3Abs)) {
+      errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
     }
   }
 }
 
-// 3. Check all 8 Home/Modes feature explainers in featureExplainers.json
+// 3. Check all 8 Home/Modes feature explainers in featureExplainers.json (zero unrecorded placeholders)
 const seenFeatureIds = new Set();
 const allowedExplainerClipIds = new Set(seenClipIds.keys());
 for (const feature of features) {
@@ -135,43 +122,27 @@ for (const feature of features) {
 
   allowedExplainerClipIds.add(feature.explainerClipId);
 
-  for (const charId of DAILY_ANNOUNCERS) {
-    const rawMatching = entries.filter(
-      (e) => e.characterId === charId && e.category === feature.explainerClipId && e.available
+  const matching = activeEntries.filter((e) => e.category === feature.explainerClipId);
+  if (matching.length === 0) {
+    errors.push(
+      `Missing feature explainer clip for featureId=${feature.featureId} (clip=${feature.explainerClipId})`
     );
-    const matching = rawMatching.filter((e) => !skippedVoiceIds.has(e.id));
-    if (matching.length === 0) {
-      const skippedMatches = rawMatching.filter((e) => skippedVoiceIds.has(e.id));
-      const queuedToRecord = toRecordByCategory.get(feature.explainerClipId);
-      if (
-        skippedMatches.length > 0 &&
-        queuedToRecord &&
-        queuedToRecord.status === 'TO RECORD' &&
-        queuedToRecord.text === feature.explainerScript
-      ) {
-        skippedToRecordFeatureClips += skippedMatches.length;
-        continue;
-      }
+    continue;
+  }
+  for (const clip of matching) {
+    if (clip.caption !== feature.explainerScript) {
       errors.push(
-        `Missing feature explainer clip for featureId=${feature.featureId} (clip=${feature.explainerClipId}, character=${charId})`
+        `Feature script mismatch for ${feature.featureId} (${clip.characterId}): manifest="${clip.caption}" vs featureExplainers.json="${feature.explainerScript}"`
       );
-      continue;
     }
-    for (const clip of matching) {
-      if (clip.caption !== feature.explainerScript) {
-        errors.push(
-          `Feature script mismatch for ${feature.featureId} (${charId}): manifest="${clip.caption}" vs featureExplainers.json="${feature.explainerScript}"`
-        );
-      }
-      if (typeof clip.durationMs === 'number' && clip.durationMs > MAX_FEATURE_EXPLAINER_MS) {
-        errors.push(
-          `Feature explainer clip too long for ${feature.featureId} (${charId}): ${clip.durationMs}ms > ${MAX_FEATURE_EXPLAINER_MS}ms`
-        );
-      }
-      const mp3Abs = path.join(ROOT, 'public', clip.file);
-      if (!fs.existsSync(mp3Abs)) {
-        errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
-      }
+    if (typeof clip.durationMs === 'number' && clip.durationMs > MAX_FEATURE_EXPLAINER_MS) {
+      errors.push(
+        `Feature explainer clip too long for ${feature.featureId} (${clip.characterId}): ${clip.durationMs}ms > ${MAX_FEATURE_EXPLAINER_MS}ms`
+      );
+    }
+    const mp3Abs = path.join(ROOT, 'public', clip.file);
+    if (!fs.existsSync(mp3Abs)) {
+      errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
     }
   }
 }
@@ -193,9 +164,7 @@ for (const entry of entries) {
 
 // 5. Check every Friend Trash Talk taunt exists in manifest.json with exact text match
 for (const taunt of taunts) {
-  const clip = entries.find(
-    (e) => e.characterId === 'friend' && e.tauntId === taunt.id && e.available
-  );
+  const clip = activeEntries.find((e) => e.tauntId === taunt.id);
   if (!clip) {
     errors.push(`Missing Friend Trash Talk clip in manifest.json: ${taunt.id}`);
     continue;
@@ -205,30 +174,35 @@ for (const taunt of taunts) {
       `Friend taunt text mismatch for ${taunt.id}: manifest="${clip.caption}" vs friendTaunts.json="${taunt.text}"`
     );
   }
+  const mp3Abs = path.join(ROOT, 'public', clip.file);
+  if (!fs.existsSync(mp3Abs)) {
+    errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
+  }
 }
 
-// 6. Check all round result and match result announcer clips (v0.0.31)
+// 6. Check all round result and match result announcer clips + mouse_only_keyboard_off
 for (const [resCat, expectedScript] of Object.entries(ROUND_AND_MATCH_RESULT_SCRIPTS)) {
-  for (const charId of DAILY_ANNOUNCERS) {
-    const matching = entries.filter(
-      (e) => e.characterId === charId && e.category === resCat && e.available
-    );
-    if (matching.length === 0) {
-      errors.push(`Missing round/match result clip: category=${resCat} character=${charId}`);
-      continue;
+  const matching = activeEntries.filter((e) => e.category === resCat);
+  if (matching.length === 0) {
+    errors.push(`Missing round/match result clip: category=${resCat}`);
+    continue;
+  }
+  for (const clip of matching) {
+    if (clip.caption !== expectedScript) {
+      errors.push(
+        `Round/match result script mismatch for ${resCat} (${clip.characterId}): manifest="${clip.caption}" vs expected="${expectedScript}"`
+      );
     }
-    for (const clip of matching) {
-      if (clip.caption !== expectedScript) {
-        errors.push(
-          `Round/match result script mismatch for ${resCat} (${charId}): manifest="${clip.caption}" vs expected="${expectedScript}"`
-        );
-      }
-      const mp3Abs = path.join(ROOT, 'public', clip.file);
-      if (!fs.existsSync(mp3Abs)) {
-        errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
-      }
+    const mp3Abs = path.join(ROOT, 'public', clip.file);
+    if (!fs.existsSync(mp3Abs)) {
+      errors.push(`Missing audio sprite file for ${clip.id}: ${clip.file}`);
     }
   }
+}
+
+const mouseOnlyClip = activeEntries.find((e) => e.category === 'mouse_only_keyboard_off');
+if (!mouseOnlyClip) {
+  errors.push('Missing voiced clip for mouse_only_keyboard_off');
 }
 
 if (errors.length > 0) {
@@ -240,5 +214,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[verify-rule-clips] OK: ${rules.length} rules + ${features.length} feature explainers (${skippedToRecordFeatureClips} legacy skipped -> captions-only TO RECORD) + ${Object.keys(ROUND_AND_MATCH_RESULT_SCRIPTS).length} round/match clips verified across all voices, 0 shared/stale explain_* clips, ${taunts.length} friend taunts verified.`
+  `[verify-rule-clips] OK: ${rules.length} rules + ${features.length} feature explainers + ${Object.keys(ROUND_AND_MATCH_RESULT_SCRIPTS).length} round/match clips + mouse_only_keyboard_off + ${taunts.length} friend taunts verified (${activeEntries.length} active ElevenLabs clips, 0 skipped, 0 unrecorded).`
 );

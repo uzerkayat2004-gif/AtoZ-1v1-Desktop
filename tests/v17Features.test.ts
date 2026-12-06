@@ -69,17 +69,11 @@ describe('AtoZ v0.0.17 — Canonical Rules, Sequences & Voice Lockstep (Sections
     };
 
     for (const rule of RULE_REGISTRY) {
-      const targetChars = rule.voiceCharacter === 'gremlin' ? ['gremlin'] : DAILY_ANNOUNCER_IDS;
-      for (const charId of targetChars) {
-        const hit = manifest.entries.find(
-          (e) =>
-            e.characterId === charId &&
-            e.category === rule.explainerClipId &&
-            e.available
-        );
-        expect(hit, `Missing clip for ${rule.ruleId} on ${charId}`).toBeDefined();
-        expect(hit!.caption).toBe(rule.explainerScript);
-      }
+      const hit = manifest.entries.find(
+        (e) => e.category === rule.explainerClipId && e.available
+      );
+      expect(hit, `Missing clip for ${rule.ruleId}`).toBeDefined();
+      expect(hit!.caption).toBe(rule.explainerScript);
     }
   });
 
@@ -258,13 +252,13 @@ describe('AtoZ v0.0.17 — Ghost-or-Live Custom Challenges & Safety', () => {
     expect(FRIEND_INTRO_TAUNTS).toHaveLength(20);
     expect(FRIEND_WIN_TAUNTS).toHaveLength(20);
     expect(FRIEND_RESPECT_TAUNTS).toHaveLength(10);
-    expect(VOICE_CHARACTERS.some((c) => c.id === 'friend')).toBe(true);
+    expect(VOICE_CHARACTERS).toHaveLength(7);
 
     const manifestPath = path.resolve(process.cwd(), 'public', 'audio', 'voice', 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
-      entries: Array<{ characterId: string; id: string; available: boolean }>;
+      entries: Array<{ characterId: string; id: string; tauntId?: string; available: boolean }>;
     };
-    const friendEntries = manifest.entries.filter((e) => e.characterId === 'friend' && e.available);
+    const friendEntries = manifest.entries.filter((e) => Boolean(e.tauntId) && e.available);
     expect(friendEntries.length).toBeGreaterThanOrEqual(50);
 
     expect(sanitizeCustomTauntMessage('Wait till you see my split!')).toEqual({
