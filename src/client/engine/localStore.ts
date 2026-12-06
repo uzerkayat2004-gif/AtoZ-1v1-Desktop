@@ -491,6 +491,88 @@ function loadPersistedState(): LocalPersistedState {
   return fresh;
 }
 
+function recordLocalHumanWin(state: LocalPersistedState, dayKey: string): void {
+  const monthKey = dayKey.slice(0, 7);
+  state.totalWinsTodayByDay[dayKey] = (state.totalWinsTodayByDay[dayKey] ?? 0) + 1;
+  state.totalWinsByMonth[monthKey] = (state.totalWinsByMonth[monthKey] ?? 0) + 1;
+}
+
+function backfillLocalRecords(
+  state: LocalPersistedState,
+  dayKey: string,
+  monthKey: string
+): boolean {
+  let changed = false;
+
+  // 1. Backfill Sprint PB from soloDailyByDay, pbGhostsByRule, and recentTimes
+  const sprintCandidates: number[] = [];
+  if (state.profile.sprintPbMs !== null && state.profile.sprintPbMs > 0) {
+    sprintCandidates.push(state.profile.sprintPbMs);
+  }
+  for (const rec of Object.values(state.soloDailyByDay)) {
+    if (rec && Number.isFinite(rec.bestMs) && rec.bestMs > 0) {
+      sprintCandidates.push(Math.round(rec.bestMs));
+    }
+  }
+  for (const [ruleId, pb] of Object.entries(state.pbGhostsByRule)) {
+    if (
+      (ruleId.startsWith('solo:') || ruleId === 'sprint:classic' || ruleId === 'custom:classic') &&
+      Number.isFinite(pb.timeMs) &&
+      pb.timeMs > 0
+    ) {
+      sprintCandidates.push(Math.round(pb.timeMs));
+    }
+  }
+  for (const rt of state.profile.recentTimes) {
+    if (Number.isFinite(rt) && rt > 0) {
+      sprintCandidates.push(Math.round(rt));
+    }
+  }
+  if (sprintCandidates.length > 0) {
+    const bestMs = Math.min(...sprintCandidates);
+    if (state.profile.sprintPbMs === null || bestMs < state.profile.sprintPbMs) {
+      state.profile.sprintPbMs = bestMs;
+      changed = true;
+    }
+  }
+
+  // 2. Backfill Wins Today & Wins This Month monotonically from stored daily/ranked/cup results
+  const todayFromStored =
+    (state.duelDailyWinsByDay[dayKey] ? 1 : 0) +
+    (state.twistByDay[dayKey]?.beatBoss ? 1 : 0) +
+    (state.trollByDay[dayKey]?.beatGremlin ? 1 : 0);
+  const existingToday = state.totalWinsTodayByDay[dayKey] ?? 0;
+  if (todayFromStored > existingToday) {
+    state.totalWinsTodayByDay[dayKey] = todayFromStored;
+    changed = true;
+  }
+
+  let monthFromDaily = 0;
+  for (const [dk, won] of Object.entries(state.duelDailyWinsByDay)) {
+    if (won && dk.startsWith(monthKey)) monthFromDaily += 1;
+  }
+  for (const [dk, rec] of Object.entries(state.twistByDay)) {
+    if (rec?.beatBoss && dk.startsWith(monthKey)) monthFromDaily += 1;
+  }
+  for (const [dk, rec] of Object.entries(state.trollByDay)) {
+    if (rec?.beatGremlin && dk.startsWith(monthKey)) monthFromDaily += 1;
+  }
+  const monthCandidate = Math.max(
+    state.totalWinsTodayByDay[dayKey] ?? 0,
+    monthFromDaily + (state.profile.rankedWins ?? 0) + (state.profile.cupWins ?? 0)
+  );
+  const existingMonth = state.totalWinsByMonth[monthKey] ?? 0;
+  if (monthCandidate > existingMonth) {
+    state.totalWinsByMonth[monthKey] = monthCandidate;
+    changed = true;
+  }
+
+  if (changed) {
+    savePersistedState(state);
+  }
+  return changed;
+}
+
 function savePersistedState(state: LocalPersistedState): void {
   writeStorageRaw(STORAGE_KEY, JSON.stringify(state));
 }
@@ -715,6 +797,7 @@ async function buildBoardsMap(
     );
   };
 
+  backfillLocalRecords(state, dayKey, monthKey);
   const todayWins = state.totalWinsTodayByDay[dayKey] ?? 0;
   const monthWins = state.totalWinsByMonth[monthKey] ?? 0;
   const cupWins = profile.cupWins ?? 0;
@@ -934,6 +1017,39 @@ function toCupSummary(cup: CupTournamentView): CupSummary {
   const windows = cup.windows;
   const firstWin = windows[0];
   const lastWin = windows[windows.length - 1];
+  const finalMatch = cup.playoffMatches.find((m) => m.roundKind === 'final') ?? null;
+  const topPodium: NonNullable<CupSummary['topPodium']> = [];
+  const seenPodium = new Set<string>();
+  const pushHumanPodium = (
+    p: CupParticipant | null | undefined,
+    placeLabel: string,
+    displayValue: string
+  ) => {
+    // Bots must never appear on any Top 3 podium.
+    if (!p || p.isBot || seenPodium.has(p.userId)) return;
+    seenPodium.add(p.userId);
+    topPodium.push({
+      placeLabel,
+      userId: p.userId,
+      username: p.username,
+      avatarUrl: p.avatarUrl,
+      isBot: false,
+      displayValue,
+    });
+  };
+  if (cup.champion) {
+    pushHumanPodium(cup.champion, '#1', 'Champion');
+  }
+  if (finalMatch?.winnerUserId && finalMatch.p1 && finalMatch.p2) {
+    const runnerUp =
+      finalMatch.winnerUserId === finalMatch.p1.userId ? finalMatch.p2 : finalMatch.p1;
+    pushHumanPodium(runnerUp, '#2', 'Finalist');
+  }
+  for (const sf of cup.playoffMatches) {
+    if (sf.roundKind !== 'semis' || !sf.winnerUserId || !sf.p1 || !sf.p2) continue;
+    const semiLoser = sf.winnerUserId === sf.p1.userId ? sf.p2 : sf.p1;
+    pushHumanPodium(semiLoser, '#3', 'Semifinalist');
+  }
   return {
     dayKey: cup.dayKey,
     phase: cup.phase,
@@ -949,6 +1065,7 @@ function toCupSummary(cup: CupTournamentView): CupSummary {
     grandFinalMatchId: cup.grandFinalMatchId,
     grandFinalReadyToWatch: cup.grandFinalReadyToWatch,
     viewerHasPlayableMatch: Boolean(cup.viewerActiveMatch),
+    topPodium: topPodium.slice(0, 3),
   };
 }
 
@@ -1476,6 +1593,19 @@ export const localStore = {
           improvedToday = true;
           isNewPb = !existing || timeMs < existing.bestMs;
         }
+        const sprintCandidateMs =
+          sequence.length === GAME_CONFIG.alphabetLength
+            ? timeMs
+            : Math.round((timeMs * GAME_CONFIG.alphabetLength) / Math.max(1, sequence.length));
+        if (
+          sprintCandidateMs > 0 &&
+          (state.profile.sprintPbMs === null || sprintCandidateMs < state.profile.sprintPbMs)
+        ) {
+          state.profile.sprintPbMs = sprintCandidateMs;
+          if (sequence.length === GAME_CONFIG.alphabetLength) {
+            state.profile.pbOffsetsMs = offsets;
+          }
+        }
         if (state.profile.lastStreakDay !== dayKey) {
           state.profile.streak = areConsecutiveDays(state.profile.lastStreakDay, dayKey)
             ? state.profile.streak + 1
@@ -1846,10 +1976,7 @@ export const localStore = {
         }
         if (match.winnerUserId === selfId) {
           state.duelDailyWinsByDay[match.dayKey] = true;
-          state.totalWinsTodayByDay[match.dayKey] =
-            (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
-          const monthKey = match.dayKey.slice(0, 7);
-          state.totalWinsByMonth[monthKey] = (state.totalWinsByMonth[monthKey] ?? 0) + 1;
+          recordLocalHumanWin(state, match.dayKey);
           if (bestSelfTimeMs !== null) {
             const prevDuel = state.duelDailyByDay[match.dayKey];
             if (!prevDuel || bestSelfTimeMs < prevDuel.bestMs) {
@@ -1861,7 +1988,7 @@ export const localStore = {
           }
         }
       }
-      if (!match.unrankedBotFallback) {
+      if (match.mode === 'ranked' && !match.unrankedBotFallback) {
         const selfWonMatch = match.winnerUserId === selfId;
         const eloCalc = calculateRankedEloOutcome({
           playerElo: state.profile.rating,
@@ -1873,6 +2000,19 @@ export const localStore = {
           isBot: opp.isBot,
         });
         state.profile.rating = Math.max(100, eloCalc.afterElo);
+        if (selfWonMatch) {
+          state.profile.rankedWins += 1;
+          state.profile.rankedWinStreak += 1;
+          state.profile.bestWinStreak = Math.max(
+            state.profile.bestWinStreak ?? 0,
+            state.profile.rankedWinStreak
+          );
+          recordLocalHumanWin(state, match.dayKey);
+        } else {
+          state.profile.rankedLosses += 1;
+          state.profile.rankedWinStreak = 0;
+        }
+        state.profile.lastRankedAt = Date.now();
       }
       savePersistedState(state);
     } else {
@@ -2358,6 +2498,9 @@ export const localStore = {
       canWatch: true,
     };
 
+    if (matchWon) {
+      recordLocalHumanWin(state, body.dayKey);
+    }
     advanceCupAfterUserMatch(state, dayState, updatedMatch);
     savePersistedState(state);
     activeCupSessions.delete(body.matchId);
@@ -2748,6 +2891,7 @@ export const localStore = {
         const badges = new Set(state.profile.bossBadges ?? []);
         badges.add(boss.id);
         state.profile.bossBadges = Array.from(badges);
+        recordLocalHumanWin(state, dk);
       }
       savePersistedState(state);
     }
@@ -2918,6 +3062,7 @@ export const localStore = {
       if (beatGremlin) {
         state.profile.gremlinsSlain = (state.profile.gremlinsSlain ?? 0) + 1;
         state.profile.gremlinBadgeUnlocked = true;
+        recordLocalHumanWin(state, dk);
       }
       savePersistedState(state);
     }
@@ -3570,10 +3715,7 @@ export const localStore = {
       }
       if (selfWon) {
         state.duelDailyWinsByDay[match.dayKey] = true;
-        state.totalWinsTodayByDay[match.dayKey] =
-          (state.totalWinsTodayByDay[match.dayKey] ?? 0) + 1;
-        const monthKey = match.dayKey.slice(0, 7);
-        state.totalWinsByMonth[monthKey] = (state.totalWinsByMonth[monthKey] ?? 0) + 1;
+        recordLocalHumanWin(state, match.dayKey);
         if (bestSelfTimeMs !== null) {
           const prevDuel = state.duelDailyByDay[match.dayKey];
           if (!prevDuel || bestSelfTimeMs < prevDuel.bestMs) {
@@ -3609,6 +3751,7 @@ export const localStore = {
           state.profile.bestWinStreak ?? 0,
           state.profile.rankedWinStreak
         );
+        recordLocalHumanWin(state, match.dayKey);
       } else {
         state.profile.rankedLosses += 1;
         state.profile.rankedWinStreak = 0;
