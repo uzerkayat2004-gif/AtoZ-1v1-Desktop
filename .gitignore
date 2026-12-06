@@ -10,3 +10,4 @@ coverage
 *.log
 audio-old/
 .elevenlabs-cache/
+.opengame/

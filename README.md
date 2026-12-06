@@ -72,7 +72,7 @@ npx --prefix server tsc -p server/tsconfig.json --noEmit
 - **Live Worker URL:** `wss://atoz-1v1-multiplayer.streamlaughs.workers.dev` (`https://atoz-1v1-multiplayer.streamlaughs.workers.dev` for HTTP APIs)
 - **Durable Objects (`server/wrangler.toml`, SQLite `v1` migration):** `MatchmakerDO` (`MATCHMAKER`), `RoomDO` (`ROOM`), and `MatchDO` (`MATCH`)
 - **Build configuration:** Pass `VITE_MULTIPLAYER_URL=wss://atoz-1v1-multiplayer.streamlaughs.workers.dev` at build time (both `wss://` and `https://` schemes are normalized automatically). If the server is unreachable or unconfigured, solo/bot modes and local preview fallback continue working without errors.
-- **Origin allowlist & secrets:** Update exact `ALLOWED_ORIGINS` in `server/wrangler.toml` (never wildcards) and keep `TOKEN_SECRET` in Cloudflare Worker secrets (`npx wrangler secret put TOKEN_SECRET`).
+- **Origin allowlist & secrets:** Exact `ALLOWED_ORIGINS` (`https://f83yfjwnjg48.opengame.gg,http://localhost:5173`, never wildcards) is stored in `server/wrangler.toml`; `TOKEN_SECRET` stays only in Cloudflare Worker secrets (`npx wrangler secret put TOKEN_SECRET`).
 
 ---
 
