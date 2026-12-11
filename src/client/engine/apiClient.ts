@@ -1,14 +1,17 @@
 import type {
   FriendRoom,
   FriendRoomCreateRequest,
+  GameSettings,
   KeyLogEntry,
+  LivePulseData,
   MatchEmote,
   MatchState,
+  PlayerProfile,
   QueueStatusResponse,
   QueueType,
 } from '../../shared/types';
 import { showToast } from '../utils/toast';
-import { localStore } from './localStore';
+import { localStore, setLocalClockOffsetMs } from './localStore';
 import type {
   MatchSubscriptionHandlers,
   RoomSubscriptionHandlers,
@@ -67,6 +70,7 @@ let serverReachable = true;
 export async function syncServerClock(serverNowMs?: number): Promise<void> {
   if (typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)) {
     serverClockOffsetMs = serverNowMs - Date.now();
+    setLocalClockOffsetMs(serverClockOffsetMs);
   }
 }
 
@@ -436,5 +440,28 @@ export const apiClient = {
     const rm = await getRemoteMultiplayer();
     const claim = localStore.getLocalPlayerClaim();
     return rm.remoteMultiplayer.requestRematch(matchId, claim);
+  },
+
+  async getLivePulse(_dayKey?: string): Promise<LivePulseData | null> {
+    return null;
+  },
+
+  async saveCrossDeviceSync(
+    _settings?: Partial<GameSettings>
+  ): Promise<{ ok: boolean; syncCode?: string; updatedAt?: number; error?: string }> {
+    return { ok: false, error: 'Cross-device backup is disabled in OpenGame builds.' };
+  },
+
+  async restoreCrossDeviceSync(_syncCode: string): Promise<{
+    ok: boolean;
+    profile?: PlayerProfile;
+    settings?: Partial<GameSettings>;
+    error?: string;
+  }> {
+    return { ok: false, error: 'Cross-device restore is disabled in OpenGame builds.' };
+  },
+
+  trackFunnelEvent(_event: string): void {
+    // Analytics events go through opengameBridge trackOpenGameEvent
   },
 };

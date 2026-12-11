@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,10 +15,12 @@ import {
   HelpCircle,
   LogIn,
   Moon,
+  Palette,
   Pencil,
   Play,
   Settings,
   Shield,
+  Snowflake,
   Sun,
   Swords,
   Timer,
@@ -38,28 +40,26 @@ import { SEQUENCE_LABELS } from '../../shared/sequences';
 import type { FeatureExplainerId } from '../../shared/featureExplainers';
 import { getDailyAnnouncerForDay } from '../../shared/voices';
 import type {
+  AudioProfile,
   BotPreset,
   CupMatch,
   CupTournamentView,
+  GameSettings,
   InitPayload,
   LeaderboardRow,
+  LivePulseData,
   SequenceMode,
   SeriesFormat,
   ThemeMode,
 } from '../../shared/types';
 import { AvatarCircle } from '../components/AvatarBadge';
+import { BoardsView } from '../components/BoardsView';
+import { CareerView } from '../components/CareerView';
 import { CountryFlag } from '../components/CountryFlag';
+import { CupView } from '../components/CupView';
 import { Logo } from '../components/Logo';
-
-const BoardsView = lazy(() =>
-  import('../components/BoardsView').then((m) => ({ default: m.BoardsView }))
-);
-const CareerView = lazy(() =>
-  import('../components/CareerView').then((m) => ({ default: m.CareerView }))
-);
-const CupView = lazy(() =>
-  import('../components/CupView').then((m) => ({ default: m.CupView }))
-);
+import { SkinsView } from '../components/SkinsView';
+import { preloadTabChunk } from '../engine/navPerf';
 import { ScreenNavBar } from '../components/ScreenNavBar';
 import { TierBadge } from '../components/TierBadge';
 import { TopAudioControls } from '../components/TopAudioControls';
@@ -67,15 +67,17 @@ import { getServerNowMs } from '../engine/apiClient';
 import { soundEngine } from '../engine/soundEngine';
 import { formatLimitSeconds, formatMs } from '../engine/typingEngine';
 
-export type ShellNavTab = 'today' | '1v1' | 'cup' | 'modes' | 'rankings' | 'career';
+export type ShellNavTab = 'today' | '1v1' | 'cup' | 'modes' | 'skins' | 'rankings' | 'career';
 
 type HomeViewProps = {
   init: InitPayload;
+  livePulse?: LivePulseData | null | undefined;
   cup: CupTournamentView | null;
   cupLoading: boolean;
   cupJoining: boolean;
   cupStartingMatch: boolean;
   activeTab: ShellNavTab;
+  initialModesSub?: 'grid' | 'dojo' | undefined;
   onSelectTab: (tab: ShellNavTab) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -83,6 +85,9 @@ type HomeViewProps = {
   onToggleMusic: () => void;
   soundMuted: boolean;
   onToggleSound: () => void;
+  settings: GameSettings;
+  audioProfile: AudioProfile;
+  onUpdateSetting: <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => void;
   onOpenSettings: () => void;
   onOpenHowToPlay: () => void;
   onUpdatePlayerName: (name: string) => Promise<void>;
@@ -113,6 +118,7 @@ const NAV_ITEMS: Array<{ id: ShellNavTab; label: string; icon: typeof Swords }> 
   { id: '1v1', label: '1v1', icon: Swords },
   { id: 'cup', label: 'Cup', icon: Trophy },
   { id: 'modes', label: 'Modes', icon: Gamepad2 },
+  { id: 'skins', label: 'Skins', icon: Palette },
   { id: 'rankings', label: 'Rankings', icon: BarChart3 },
   { id: 'career', label: 'Career', icon: Shield },
 ];
@@ -133,11 +139,13 @@ function readStoredPodiumTab(): '1v1' | 'solo' {
 
 export function HomeView({
   init,
+  livePulse,
   cup,
   cupLoading,
   cupJoining,
   cupStartingMatch,
   activeTab,
+  initialModesSub = 'grid',
   onSelectTab,
   theme,
   onToggleTheme,
@@ -145,6 +153,9 @@ export function HomeView({
   onToggleMusic,
   soundMuted,
   onToggleSound,
+  settings,
+  audioProfile,
+  onUpdateSetting,
   onOpenSettings,
   onOpenHowToPlay,
   onUpdatePlayerName,
@@ -169,13 +180,14 @@ export function HomeView({
   onTriggerFeature,
   onReplayFeatureExplainer,
 }: HomeViewProps) {
-  const [modesSub, setModesSub] = useState<'grid' | 'dojo'>('grid');
+  const [modesSub, setModesSub] = useState<'grid' | 'dojo'>(() => initialModesSub);
   const [tabHistory, setTabHistory] = useState<ShellNavTab[]>([]);
   const [dojoSeq, setDojoSeq] = useState<SequenceMode>('classic');
   const [dojoFmt, setDojoFmt] = useState<SeriesFormat>(3);
   const [podiumTab, setPodiumTab] = useState<'1v1' | 'solo'>(readStoredPodiumTab);
   const podium1v1Ref = useRef<HTMLButtonElement | null>(null);
   const podiumSoloRef = useRef<HTMLButtonElement | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -212,10 +224,17 @@ export function HomeView({
 
   useEffect(() => {
     const t = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setNowMs(getServerNowMs());
     }, 15_000);
     return () => window.clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab, modesSub]);
 
   const {
     daily,
@@ -297,10 +316,6 @@ export function HomeView({
   };
 
   const switchTab = (tab: ShellNavTab) => {
-    if (tab === 'cup' || tab === 'rankings' || tab === 'career') {
-      onTriggerFeature(tab, () => commitSwitchTab(tab));
-      return;
-    }
     commitSwitchTab(tab);
   };
 
@@ -357,7 +372,10 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => switchTab(item.id)}
-                      className={`flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
+                      onMouseEnter={() => preloadTabChunk(item.id)}
+                      onFocus={() => preloadTabChunk(item.id)}
+                      onTouchStart={() => preloadTabChunk(item.id)}
+                      className={`flex min-w-0 flex-1 cursor-pointer touch-manipulation items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
                         active
                           ? 'border border-indigo-200/80 bg-indigo-50/90 text-ink shadow-2xs dark:border-white/10 dark:bg-[#262522]'
                           : 'text-ink-2 hover:bg-black/4 hover:text-ink dark:hover:bg-white/4'
@@ -518,44 +536,21 @@ export function HomeView({
         </div>
       </aside>
 
-      {/* Right Column: Persistent Desktop Top Bar + Scrollable Main Content */}
+      {/* Right Column: Persistent Top Bar + Scrollable Main Content (+ Fixed Mobile Bottom Nav) */}
       <div className="flex min-w-0 flex-1 flex-col h-full overflow-x-hidden">
-        {/* Compact mobile/narrow tab bar (< 768px) */}
-        <nav
-          className="flex md:hidden items-center justify-between gap-1 overflow-x-auto border-b border-line/60 px-2 py-1.5"
-          aria-label="Primary navigation"
-        >
-          {NAV_ITEMS.map((item) => {
-            const active = activeTab === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => switchTab(item.id)}
-                className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                  active
-                    ? 'bg-accent/15 text-accent'
-                    : 'text-ink-2 hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Desktop Persistent Top Bar */}
+        {/* Persistent Top Utility Bar */}
         <div
           className="today-desktop-topbar flex items-center justify-between gap-2 border-b border-line/60 px-3 py-2 sm:px-6 lg:px-8"
           data-testid="desktop-top-bar"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-xs font-semibold text-ink-3">
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line bg-white/70 px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink-2 dark:bg-[#1E1D1B]">
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-line bg-white/70 px-2 py-0.5 font-mono text-[11px] font-bold text-ink-2 sm:gap-1.5 sm:px-2.5 dark:bg-[#1E1D1B]">
               <span className="shrink-0">🎙️</span>
-              <span className="truncate">
-                {announcerName} · {announcerArchetype}
+              <span className="whitespace-nowrap sm:hidden">{announcerName}</span>
+              <span className="hidden truncate sm:inline">
+                {announcerArchetype.toLowerCase().includes(announcerName.toLowerCase())
+                  ? announcerArchetype
+                  : `${announcerName} · ${announcerArchetype}`}
               </span>
             </span>
           </div>
@@ -564,7 +559,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenHowToPlay}
-              className="btn btn-secondary btn-sm px-2.5 text-xs"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line-strong bg-white/90 px-2.5 py-1.5 text-xs font-extrabold text-ink shadow-xs transition hover:border-accent hover:text-accent dark:border-white/12 dark:bg-[#262522] dark:text-[#F5F2EB] dark:hover:border-accent"
               data-testid="how-to-play-btn"
             >
               <HelpCircle className="h-3.5 w-3.5 text-accent" />
@@ -598,7 +593,10 @@ export function HomeView({
         </div>
 
         {/* Main Content Area */}
-        <main className="today-main-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-4 pb-6 lg:px-8">
+        <main
+          ref={mainScrollRef}
+          className="today-main-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 pt-3.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-6 md:pt-4 md:pb-6 lg:px-8"
+        >
         {activeTab !== 'today' && (
           <div className="mx-auto mb-2.5 w-full max-w-3xl">
             <ScreenNavBar
@@ -610,7 +608,7 @@ export function HomeView({
         )}
         {/* TAB 1: TODAY (Default) — Clean single-column layout */}
         {activeTab === 'today' && (
-          <div className="today-clean-stack mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-testid="today-clean-layout">
+          <div className="today-clean-stack animate-tab-enter mx-auto flex w-full max-w-3xl flex-col gap-3.5" data-testid="today-clean-layout">
             {init.isPastDayPost && (
               <div
                 className="subtile flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent/25 px-3.5 py-2 text-xs"
@@ -655,6 +653,25 @@ export function HomeView({
                   <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-400/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-700 dark:text-[#F5DFC9]">
                     <Flame className="h-3 w-3 text-amber-500" />
                     {profile.streak}d streak
+                  </span>
+                )}
+                {profile && (profile.streakFreezes ?? 0) > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sky-400/40 bg-sky-500/12 px-2 py-0.5 font-mono text-[11px] font-extrabold text-sky-700 dark:text-sky-200"
+                    title="Streak Freeze automatically protects your streak if you miss 1 day (max 2). Earn more at 3-day milestones or 4/4 Daily Grand Slam."
+                    data-testid="today-streak-freeze-pill"
+                  >
+                    <Snowflake className="h-3 w-3 text-sky-500" />
+                    {profile.streakFreezes} {profile.streakFreezes === 1 ? 'freeze' : 'freezes'}
+                  </span>
+                )}
+                {livePulse && livePulse.runsToday > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300"
+                    data-testid="today-live-pulse-pill"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    {livePulse.runsToday.toLocaleString()} runs today
                   </span>
                 )}
               </div>
@@ -705,15 +722,48 @@ export function HomeView({
               const renderPodiumColumn = (col: (typeof mainColumns)[number]) => {
                 const first = col.rows[0] ?? null;
                 const runners = col.rows.slice(1, 3);
+                const yesterdayRows =
+                  col.id === '1v1'
+                    ? (livePulse?.yesterdayDuelTop3 ?? [])
+                    : (livePulse?.yesterdaySoloTop3 ?? []);
                 return (
                   <div
                     key={col.id}
                     className="subtile today-podium-col-box flex min-w-0 flex-col rounded-2xl p-2.5 sm:p-3"
                     data-testid={`today-podium-col-${col.id}`}
                   >
-                    <div className="today-podium-body flex h-[168px] flex-col justify-between">
+                    <div className="today-podium-body flex min-h-[168px] flex-col justify-between">
                       {!first ? (
                         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+                          {yesterdayRows.length > 0 && (
+                            <div
+                              className="w-full rounded-xl border border-line/80 bg-black/3 px-2.5 py-1.5 text-left dark:bg-white/4"
+                              data-testid={`today-yesterday-champions-${col.id}`}
+                            >
+                              <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] font-extrabold uppercase tracking-wider text-ink-3">
+                                <span>Yesterday&apos;s Champions</span>
+                                <span>{livePulse?.yesterdayDayKey ?? ''}</span>
+                              </div>
+                              <div className="space-y-0.5">
+                                {yesterdayRows.slice(0, 3).map((yRow) => (
+                                  <div
+                                    key={yRow.userId}
+                                    className="flex items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <span className="min-w-0 flex-1 break-words font-bold leading-tight text-ink">
+                                      <span className="mr-1 font-mono text-[10px] text-amber-600 dark:text-amber-300">
+                                        #{yRow.rank}
+                                      </span>
+                                      {yRow.username}
+                                    </span>
+                                    <span className="shrink-0 font-mono text-[10px] font-extrabold text-ink-2">
+                                      {yRow.displayValue}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <p className="text-xs font-bold text-ink-2">No one yet. Be #1 today</p>
                           <button
                             type="button"
@@ -821,12 +871,12 @@ export function HomeView({
                     role="tablist"
                     aria-label="Today's Top 3 board"
                     data-testid="today-podium-switch"
-                    className="relative grid h-[52px] w-full shrink-0 grid-cols-2 rounded-2xl border border-black/15 bg-[#1B1A18] p-[2px] shadow-sm dark:border-white/12"
+                    className="relative grid h-[52px] w-full shrink-0 grid-cols-2 rounded-2xl border border-line-strong bg-white/95 p-[2px] shadow-sm dark:border-white/12 dark:bg-[#1B1A18]"
                   >
                     <span
                       aria-hidden="true"
                       data-testid="today-podium-switch-thumb"
-                      className={`pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] w-[calc(50%-2px)] rounded-[14px] bg-gradient-to-b from-[#F1B68D] to-[#E49E70] shadow-[0_2px_8px_rgba(235,168,123,0.35)] transition-transform duration-150 ease-out ${
+                      className={`pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] w-[calc(50%-2px)] rounded-[14px] bg-gradient-to-b from-[#6C5EFF] to-[#5B4CFF] shadow-[0_2px_10px_rgba(91,76,255,0.35)] transition-transform duration-150 ease-out dark:from-[#F1B68D] dark:to-[#E49E70] dark:shadow-[0_2px_8px_rgba(235,168,123,0.35)] ${
                         podiumTab === 'solo' ? 'translate-x-full' : 'translate-x-0'
                       }`}
                     />
@@ -846,8 +896,10 @@ export function HomeView({
                           onClick={() => selectPodiumTab(col.id)}
                           onKeyDown={handlePodiumSwitchKeyDown}
                           data-testid={`today-podium-switch-${col.id}`}
-                          className={`relative z-10 flex h-12 min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] text-[17px] font-extrabold tracking-tight transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EBA87B] ${
-                            selected ? 'text-[#1C130C]' : 'text-[#F5F2EB] hover:text-white'
+                          className={`relative z-10 flex h-12 min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] text-[17px] font-extrabold tracking-tight transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                            selected
+                              ? 'text-white dark:text-[#1C130C]'
+                              : 'text-ink-2 hover:text-ink dark:text-[#F5F2EB] dark:hover:text-white'
                           }`}
                         >
                           <Icon className="h-[18px] w-[18px] shrink-0" />
@@ -911,6 +963,106 @@ export function HomeView({
                     </div>
                   </section>
                 </>
+              );
+            })()}
+
+            {/* Daily 4-Mode Grand Slam Checklist Strip */}
+            {(() => {
+              const slamItems = [
+                {
+                  id: 'solo',
+                  label: 'Solo',
+                  done: Boolean(soloStatus.completed),
+                  icon: Timer,
+                  onClick: loggedIn ? onStartSoloDaily : onRequireLogin,
+                },
+                {
+                  id: '1v1',
+                  label: '1v1',
+                  done: Boolean(duelStatus.completed),
+                  icon: Swords,
+                  onClick: loggedIn ? onStartDuelDaily : onRequireLogin,
+                },
+                {
+                  id: 'twist',
+                  label: 'Twist',
+                  done: Boolean(twistStatus.completed),
+                  icon: Zap,
+                  onClick: loggedIn ? onStartTwistDaily : onRequireLogin,
+                },
+                {
+                  id: 'troll',
+                  label: 'Troll',
+                  done: Boolean(trollStatus?.completed),
+                  icon: Flame,
+                  onClick: loggedIn ? onStartTrollDaily : onRequireLogin,
+                },
+              ];
+              const doneCount = slamItems.filter((item) => item.done).length;
+              const isGrandSlam = doneCount === 4;
+              return (
+                <div
+                  className={`card rounded-2xl p-3 sm:p-3.5 ${
+                    isGrandSlam ? 'border-win/40 ring-1 ring-win/25' : ''
+                  }`}
+                  data-testid="today-grand-slam-strip"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-ink-2">
+                      <Trophy className={`h-3.5 w-3.5 ${isGrandSlam ? 'text-amber-500' : 'text-accent'}`} />
+                      Daily Grand Slam
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-extrabold ${
+                        isGrandSlam
+                          ? 'bg-win/15 text-win'
+                          : 'bg-accent/12 text-accent'
+                      }`}
+                      data-testid="today-grand-slam-count"
+                    >
+                      {isGrandSlam ? '4/4 COMPLETE!' : `${doneCount}/4 today`}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-1.5">
+                    {slamItems.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={item.onClick}
+                          data-testid={`grand-slam-${item.id}`}
+                          className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-extrabold transition select-none ${
+                            item.done
+                              ? 'border-win/35 bg-win/12 text-win'
+                              : 'border-line bg-black/3 text-ink-2 hover:border-accent/40 hover:text-ink dark:bg-white/5'
+                          }`}
+                        >
+                          {item.done ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                          )}
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-1">
+                    {slamItems.map((item) => (
+                      <div
+                        key={`bar-${item.id}`}
+                        className={`h-1 rounded-full transition-colors ${
+                          item.done
+                            ? isGrandSlam
+                              ? 'bg-win'
+                              : 'bg-accent'
+                            : 'bg-black/8 dark:bg-white/10'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
               );
             })()}
 
@@ -1239,14 +1391,23 @@ export function HomeView({
                               <span className="text-sm font-extrabold text-ink">
                                 Troll · The Gremlin
                               </span>
+                              {trollStatus.chaosVariant && (
+                                <span
+                                  className="rounded-full bg-lime-500/15 px-2 py-0.5 font-mono text-[10px] font-extrabold text-lime-700 dark:text-lime-300"
+                                  data-testid="today-troll-variant-badge"
+                                >
+                                  {trollStatus.chaosVariant.badge}
+                                </span>
+                              )}
                               <span className="rounded-full bg-black/5 px-2 py-0.5 font-mono text-[10px] font-bold text-ink-2 dark:bg-white/8">
                                 {trollStatus.difficultyLabel ?? 'Today'} · Target{' '}
                                 {formatMs(trollStatus.gremlinTargetMs)}
                               </span>
                             </div>
                             <p className="whitespace-normal break-words text-xs font-medium leading-snug text-ink-2">
-                              {trollStatus.pranks.length} secret pranks seeded for everyone today —
-                              beat The Gremlin for Gremlin Slayer.
+                              {trollStatus.chaosVariant?.tagline ??
+                                `${trollStatus.pranks.length} secret pranks seeded for everyone today — beat The Gremlin for Gremlin Slayer.`}{' '}
+                              ({trollStatus.pranks.length} pranks · Mouse / tap only)
                             </p>
                             <div className="pt-0.5 font-mono text-[11px] font-bold text-ink-3">
                               {trollStatus.completed && trollStatus.officialTimeMs !== null ? (
@@ -1457,7 +1618,7 @@ export function HomeView({
 
         {/* TAB 2: 1v1 VS STAGE */}
         {activeTab === '1v1' && (
-          <div className="m-auto flex w-full max-w-4xl flex-col items-center space-y-4 py-2 text-center sm:space-y-5 sm:py-4">
+          <div className="animate-tab-enter m-auto flex w-full max-w-4xl flex-col items-center space-y-4 py-2 text-center sm:space-y-5 sm:py-4">
             <button
               type="button"
               onClick={() => switchTab('modes')}
@@ -1579,7 +1740,7 @@ export function HomeView({
 
         {/* TAB 3: MODES */}
         {activeTab === 'modes' && (
-          <div className="w-full space-y-5">
+          <div key={`modes-${modesSub}`} className="animate-tab-enter w-full space-y-5">
             {modesSub === 'grid' ? (
               <>
                 <div>
@@ -1852,9 +2013,21 @@ export function HomeView({
           </div>
         )}
 
+        {/* TAB 3B: KEYBOARD SKINS STUDIO */}
+        {activeTab === 'skins' && (
+          <div className="animate-tab-enter">
+            <SkinsView
+              profile={profile}
+              settings={settings}
+              audioProfile={audioProfile}
+              onUpdateSetting={onUpdateSetting}
+            />
+          </div>
+        )}
+
         {/* TAB 3: DAILY CUP */}
         {activeTab === 'cup' && (
-          <Suspense fallback={null}>
+          <div className="animate-tab-enter">
             <CupView
               cup={cup}
               loading={cupLoading}
@@ -1871,15 +2044,16 @@ export function HomeView({
               onRequireLogin={onRequireLogin}
               onExplain={() => onReplayFeatureExplainer('cup')}
             />
-          </Suspense>
+          </div>
         )}
 
         {/* TAB 4: RANKINGS */}
         {activeTab === 'rankings' && (
-          <Suspense fallback={null}>
+          <div className="animate-tab-enter">
             <BoardsView
               boards={init.boards}
               cupSummary={cupSummary}
+              livePulse={livePulse}
               dayKey={init.postDayKey}
               profile={profile}
               rankedStanding={rankedStanding}
@@ -1887,13 +2061,13 @@ export function HomeView({
               refreshing={refreshingBoards}
               onExplain={() => onReplayFeatureExplainer('rankings')}
             />
-          </Suspense>
+          </div>
         )}
 
         {/* TAB 5: CAREER */}
         {activeTab === 'career' && (
-          profile ? (
-            <Suspense fallback={null}>
+          <div className="animate-tab-enter">
+            {profile ? (
               <CareerView
                 profile={profile}
                 rankedStanding={rankedStanding}
@@ -1905,8 +2079,7 @@ export function HomeView({
                 onOpenMyChallenges={onOpenMyChallenges}
                 onExplain={() => onReplayFeatureExplainer('career')}
               />
-            </Suspense>
-          ) : (
+            ) : (
             <div className="mx-auto max-w-md space-y-3 py-6 text-center">
               <button
                 type="button"
@@ -1944,10 +2117,52 @@ export function HomeView({
                 </button>
               </div>
             </div>
-          )
+          )}
+          </div>
         )}
         <div className="h-5 shrink-0" aria-hidden="true" />
         </main>
+
+        {/* Fixed Mobile Bottom Navigation Bar (< 768px) — all 7 tabs visible with thumb reach */}
+        <nav
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-line/80 bg-[var(--color-surface)]/98 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.06)] md:hidden dark:shadow-[0_-4px_24px_rgba(0,0,0,0.45)]"
+          aria-label="Primary navigation"
+          data-testid="mobile-bottom-nav"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = activeTab === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                onTouchStart={() => preloadTabChunk(item.id)}
+                onMouseEnter={() => preloadTabChunk(item.id)}
+                onFocus={() => preloadTabChunk(item.id)}
+                aria-current={active ? 'page' : undefined}
+                data-testid={`mobile-nav-${item.id}`}
+                className={`flex min-w-0 cursor-pointer touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[9.5px] font-extrabold transition select-none sm:text-[10px] ${
+                  active
+                    ? 'bg-accent/14 text-accent'
+                    : 'text-ink-2 active:bg-black/5 dark:active:bg-white/5'
+                }`}
+              >
+                <Icon className="h-[17px] w-[17px] shrink-0 sm:h-[18px] sm:w-[18px]" />
+                <span className="max-w-full truncate px-0.5 leading-tight">
+                  {item.id === 'rankings' ? (
+                    <>
+                      <span className="sm:hidden">Ranks</span>
+                      <span className="hidden sm:inline">Rankings</span>
+                    </>
+                  ) : (
+                    item.label
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {ruleDebugEnabled && (

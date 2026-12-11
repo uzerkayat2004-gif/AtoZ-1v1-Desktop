@@ -655,6 +655,11 @@ export function SettingsModal({
                 checked={settings.showAmbientBg}
                 onChange={(v) => onUpdateSetting('showAmbientBg', v)}
               />
+              <CreamySwitch
+                label="Touch haptics (mobile vibration)"
+                checked={settings.hapticsEnabled ?? true}
+                onChange={(v) => onUpdateSetting('hapticsEnabled', v)}
+              />
               <div className="space-y-0.5 rounded-xl bg-black/3 px-1 py-0.5 dark:bg-white/4">
                 <CreamySwitch
                   label="Practice key guide"
@@ -687,12 +692,14 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="space-y-1 border-t border-line pt-2 text-center">
-            <div
-              className="font-mono text-[10px] font-bold text-ink-3"
-              data-testid="app-version-label"
-            >
-              AtoZ 1v1 · v{APP_VERSION}
+          <div className="space-y-1.5 border-t border-line pt-2.5 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <span
+                className="font-mono text-[10px] font-bold text-ink-3"
+                data-testid="app-version-label"
+              >
+                AtoZ 1v1 · v{APP_VERSION}
+              </span>
             </div>
             <div
               className="text-[10px] font-medium text-ink-3"

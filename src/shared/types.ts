@@ -1,3 +1,9 @@
+import type {
+  KeyboardCapShape,
+  KeyboardFinish,
+  KeyboardLighting,
+  KeyboardSkinId,
+} from './keyboardSkins';
 import type { MusicTrackId } from './musicTracks';
 
 export type SequenceMode = 'classic' | 'reverse' | 'shuffled';
@@ -99,6 +105,11 @@ export type GameSettings = {
   captionsEnabled: boolean;
   audioOffsetMs: number;
   practiceKeyGuide?: boolean | undefined;
+  hapticsEnabled?: boolean | undefined;
+  keyboardSkin?: KeyboardSkinId | undefined;
+  keyboardCapShape?: KeyboardCapShape | undefined;
+  keyboardFinish?: KeyboardFinish | undefined;
+  keyboardLighting?: KeyboardLighting | undefined;
 };
 
 /**
@@ -218,6 +229,10 @@ export type PlayerProfile = {
   streak: number;
   bestStreak: number;
   lastStreakDay: string | null;
+  streakFreezes?: number | undefined;
+  streakFreezeUsedDay?: string | null | undefined;
+  grandSlamCount?: number | undefined;
+  grandSlamDays?: string[] | undefined;
   cupWins?: number | undefined;
   cupPodiums?: number | undefined;
   challengeMakerCount?: number | undefined;
@@ -315,6 +330,28 @@ export type LeaderboardResponse = {
   rows: LeaderboardRow[];
   totalPlayers: number;
   currentUserRow: LeaderboardRow | null;
+};
+
+export type WeeklyLeagueEntry = {
+  rank: number;
+  userId: string;
+  username: string;
+  countryCode: string;
+  rating: number;
+  bestMs: number;
+  displayBest: string;
+  runs: number;
+  isCurrentUser: boolean;
+};
+
+export type LivePulseData = {
+  dayKey: string;
+  yesterdayDayKey: string;
+  weekKey: string;
+  runsToday: number;
+  yesterdaySoloTop3: LeaderboardRow[];
+  yesterdayDuelTop3: LeaderboardRow[];
+  weeklyLeagueTop10: WeeklyLeagueEntry[];
 };
 
 export type SoloStatus = {
@@ -713,7 +750,35 @@ export type TrollPrankKind =
   | 'shake'
   | 'tiny-text'
   | 'color-lie'
-  | 'slow-motion';
+  | 'slow-motion'
+  | 'tap-scramble'
+  | 'abcd-flip'
+  | 'meme-wording'
+  | 'row-flip'
+  | 'drunk-tilt'
+  | 'meme-roast';
+
+export type TrollChaosVariantId =
+  | 'gremlin-classic'
+  | 'abcd-soup'
+  | 'musical-chairs'
+  | 'brainrot-caps'
+  | 'upside-down-floor'
+  | 'moonwalk-reverse';
+
+export type TrollChaosVariantSpec = {
+  id: TrollChaosVariantId;
+  badge: string;
+  name: string;
+  tagline: string;
+  abcdLayout?: boolean | undefined;
+  scrambleEveryTap?: boolean | undefined;
+  memeKeycaps?: boolean | undefined;
+  flipRowsVertical?: boolean | undefined;
+  upsideDownTilt?: boolean | undefined;
+  reverseSequence?: boolean | undefined;
+  clickOnly: boolean;
+};
 
 export type TrollVoiceCategory =
   | 'gremlin_intro'
@@ -753,6 +818,8 @@ export type TrollPrankSpec = {
 export type TrollStatus = {
   dayKey: string;
   isKeyboardDay: boolean;
+  clickOnly?: boolean | undefined;
+  chaosVariant?: TrollChaosVariantSpec | undefined;
   difficultyLabel?: string | undefined;
   limitMs: number;
   gremlinTargetMs: number;
@@ -775,6 +842,8 @@ export type TrollStartResponse = {
   postNumber: number;
   sequence: string[];
   isKeyboardDay: boolean;
+  clickOnly?: boolean | undefined;
+  chaosVariant?: TrollChaosVariantSpec | undefined;
   difficultyLabel?: string | undefined;
   limitMs: number;
   gremlinTargetMs: number;
@@ -791,6 +860,7 @@ export type TrollFinishRequest = {
   timedOut?: boolean | undefined;
   fakeGoPenaltyMs?: number | undefined;
   practiceGuideUsed?: boolean | undefined;
+  inputMode?: RaceInputMode | undefined;
 };
 
 export type TrollFinishResponse = {
@@ -883,6 +953,15 @@ export type CustomChallengeEntry = {
   accuracyPct: number;
   updatedAt: number;
   keyLog?: KeyLogEntry[] | undefined;
+};
+
+export type CustomChallengeRecordedGhost = {
+  ruleId: CustomChallengeRuleId;
+  limitMs: number;
+  sequence: string[];
+  timeMs: number;
+  offsetsMs: number[];
+  accuracyPct: number;
 };
 
 export type CustomChallengeParticipant = {
@@ -1038,7 +1117,7 @@ export type VoiceSessionState = {
   seenFeatureExplainers?: Record<string, boolean> | undefined;
 };
 
-export type ClientPlatform = 'desktop' | 'unknown';
+export type ClientPlatform = 'mobile' | 'desktop' | 'unknown';
 
 export type InitPayload = {
   loggedIn: boolean;

@@ -150,6 +150,7 @@ const STING_FILES: Record<'win' | 'lose' | 'pb', string> = {
 export type MusicContextMode = 'menu' | 'battle' | 'silent';
 
 const VOICE_MANIFEST_REL = 'audio/voice/manifest.json';
+const COUNTDOWN_MANIFEST_REL = 'audio/voice/countdown-manifest.json';
 
 const COUNTDOWN_VOICE_MAP: Record<number, VoiceCategory> = {
   5: 'countdown_5',
@@ -321,6 +322,12 @@ export class SoundEngine {
   private musicPreloading = false;
   private voiceManifest: VoiceManifestEntry[] | null = null;
   private voiceLoadPromise: Promise<void> | null = null;
+  private countdownManifest: VoiceManifestEntry[] | null = null;
+  private countdownLoadPromise: Promise<void> | null = null;
+  private countdownDeck: string[] = [];
+  private activeCountdownActorId: string | null = null;
+  private lastCountdownActorId: string | null = null;
+  private countdownTickRunActorId: string | null = null;
   private activeAnnouncerId: DailyAnnouncerId = 'announcer';
   private recentLineIds: string[] = [];
 
@@ -561,6 +568,50 @@ export class SoundEngine {
     return this.audioPreloadPromise;
   }
 
+  /**
+   * Ensures countdown SFX + voice manifest + countdown announcer sprite are decoded
+   * before scheduling a 3-2-1-GO countdown so "Three! Two! One! GO!" lands on exact beats.
+   * Safe-capped by timeoutMs so slow networks never stall a race start.
+   */
+  async ensureCountdownVoiceReady(timeoutMs = 2000): Promise<boolean> {
+    const work = (async () => {
+      await Promise.all([
+        this.preloadAllAudioReady(),
+        this.ensureVoiceManifestLoaded(),
+        this.ensureCountdownManifestLoaded(),
+      ]);
+      const ctx = this.ensureContext(true);
+      if (!ctx || !this.mix.voiceEnabled || this.mix.masterMuted) return true;
+      const entries = this.getAllCountdownEntries();
+      const spriteFiles = Array.from(
+        new Set(
+          entries
+            .filter((e) => e.category === 'countdown_3' && e.available)
+            .map((e) => e.file)
+        )
+      );
+      if (spriteFiles.length === 0) return true;
+      await Promise.all(
+        spriteFiles
+          .filter((file) => !this.voiceBuffers.has(file))
+          .map(async (file) => {
+            const res = await this.fetchDecodeBuffer(ctx, file, false);
+            if (res.buffer) {
+              this.voiceBuffers.set(file, res.buffer);
+            }
+          })
+      );
+      return spriteFiles.some((file) => this.voiceBuffers.has(file));
+    })().catch(() => false);
+
+    return Promise.race([
+      work,
+      new Promise<boolean>((resolve) => {
+        globalThis.setTimeout(() => resolve(false), Math.max(250, timeoutMs));
+      }),
+    ]);
+  }
+
   getAudioClockSec(): number | null {
     return this.ctx ? this.ctx.currentTime : null;
   }
@@ -675,6 +726,12 @@ export class SoundEngine {
     }
     // Load only the lightweight voice manifest JSON; voice sprites stay strictly lazy on demand.
     void this.ensureVoiceManifestLoaded();
+  }
+
+  setExternalVoiceDucking(active: boolean): void {
+    if (this.voiceDuckActive === active) return;
+    this.voiceDuckActive = active;
+    this.syncGains();
   }
 
   private getEffectiveMusicVolume(): number {
@@ -1255,7 +1312,7 @@ export class SoundEngine {
     return true;
   }
 
-  playKeyHit(index: number, profile: AudioProfile, keyDownTsPerf?: number): void {
+  playKeyHit(index: number, profile: AudioProfile, keyDownTsPerf?: number, comboCount = 0): void {
     if (profile === 'mute' || this.mix.masterMuted) return;
     this.unlockFromGesture();
     const ctx = this.ensureContext();
@@ -1265,7 +1322,8 @@ export class SoundEngine {
     const keyName = `key_correct_${variant}`;
     const baseRate = profile === 'thock' ? 0.92 : profile === 'clicky' ? 1.18 : 1.05;
     const curve = 0.96 + ((index % 6) / 6) * 0.09;
-    const rate = baseRate * curve;
+    const feverLift = comboCount >= 5 ? Math.min(0.14, (comboCount - 4) * 0.007) : 0;
+    const rate = baseRate * (curve + feverLift);
 
     const played = this.playSfxBuffer(keyName, rate, 0.95);
     if (!played && this.fallbackClickBuf) {
@@ -1369,18 +1427,136 @@ export class SoundEngine {
     };
   }
 
-  private playCountdownVoiceImmediate(voiceCat: VoiceCategory, isGo: boolean): void {
-    if (!this.mix.voiceEnabled || this.mix.masterMuted || this.mix.voiceVolume <= 0.01) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.countdownVoiceGain) return;
-    const entries = this.voiceManifest ?? [];
-    const pool = entries.filter(
+  private getAllCountdownEntries(): VoiceManifestEntry[] {
+    return [...(this.countdownManifest ?? []), ...(this.voiceManifest ?? [])];
+  }
+
+  /**
+   * Lists all unique countdown actor IDs available across countdown-manifest.json
+   * and manifest.json (10 distinct actors: Adam announcer + 9 dedicated countdown voices).
+   */
+  getAvailableCountdownActorIds(): string[] {
+    const entries = this.getAllCountdownEntries();
+    const categoriesByActor = new Map<string, Set<string>>();
+    for (const entry of entries) {
+      if (!entry.available || !entry.characterId) continue;
+      if (!entry.category.startsWith('countdown_')) continue;
+      let set = categoriesByActor.get(entry.characterId);
+      if (!set) {
+        set = new Set<string>();
+        categoriesByActor.set(entry.characterId, set);
+      }
+      set.add(entry.category);
+    }
+    const ids: string[] = [];
+    for (const [actorId, cats] of categoriesByActor.entries()) {
+      if (
+        cats.has('countdown_3') &&
+        cats.has('countdown_2') &&
+        cats.has('countdown_1') &&
+        cats.has('countdown_go')
+      ) {
+        ids.push(actorId);
+      }
+    }
+    return ids;
+  }
+
+  getLastCountdownActorId(): string | null {
+    return this.lastCountdownActorId;
+  }
+
+  private advanceCountdownActor(requireBuffered: boolean): string | null {
+    const allIds = this.getAvailableCountdownActorIds();
+    if (allIds.length === 0) return null;
+
+    const entries = this.getAllCountdownEntries();
+    let eligible = allIds;
+    if (requireBuffered) {
+      const buffered = allIds.filter((actorId) => {
+        const sample =
+          entries.find(
+            (e) =>
+              e.characterId === actorId &&
+              e.category === 'countdown_go' &&
+              e.available
+          ) ??
+          entries.find(
+            (e) =>
+              e.characterId === actorId &&
+              e.category === 'countdown_3' &&
+              e.available
+          );
+        return Boolean(sample && this.voiceBuffers.has(sample.file));
+      });
+      if (buffered.length > 0) {
+        eligible = buffered;
+      }
+    }
+
+    const eligibleSet = new Set(eligible);
+    this.countdownDeck = this.countdownDeck.filter((id) => eligibleSet.has(id));
+    if (this.countdownDeck.length === 0) {
+      const fresh = [...eligible];
+      for (let i = fresh.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [fresh[i], fresh[j]] = [fresh[j]!, fresh[i]!];
+      }
+      if (fresh.length > 1 && fresh[0] === this.lastCountdownActorId) {
+        const swapIdx = 1 + Math.floor(Math.random() * (fresh.length - 1));
+        [fresh[0], fresh[swapIdx]] = [fresh[swapIdx]!, fresh[0]!];
+      }
+      this.countdownDeck = fresh;
+    } else if (
+      this.countdownDeck.length > 1 &&
+      this.countdownDeck[0] === this.lastCountdownActorId
+    ) {
+      const altIdx = this.countdownDeck.findIndex((id) => id !== this.lastCountdownActorId);
+      if (altIdx > 0) {
+        [this.countdownDeck[0], this.countdownDeck[altIdx]] = [
+          this.countdownDeck[altIdx]!,
+          this.countdownDeck[0]!,
+        ];
+      }
+    }
+
+    const chosen = this.countdownDeck.shift() ?? eligible[0] ?? null;
+    if (chosen) {
+      this.lastCountdownActorId = chosen;
+      this.activeCountdownActorId = chosen;
+    }
+    return chosen;
+  }
+
+  private resolveCountdownVoiceEntry(
+    voiceCat: VoiceCategory,
+    actorId: string | null
+  ): VoiceManifestEntry | undefined {
+    const entries = this.getAllCountdownEntries();
+    if (actorId) {
+      const exact = entries.find(
+        (e) => e.category === voiceCat && e.available && e.characterId === actorId
+      );
+      if (exact) return exact;
+    }
+    const announcerMatch = entries.find(
       (e) =>
         e.category === voiceCat &&
         e.available &&
         (!e.characterId || e.characterId === this.activeAnnouncerId)
     );
-    const pick = pool[0] ?? entries.find((e) => e.category === voiceCat && e.available);
+    return announcerMatch ?? entries.find((e) => e.category === voiceCat && e.available);
+  }
+
+  private playCountdownVoiceImmediate(
+    voiceCat: VoiceCategory,
+    isGo: boolean,
+    actorId: string | null = this.activeCountdownActorId
+  ): void {
+    if (!this.mix.voiceEnabled || this.mix.masterMuted || this.mix.voiceVolume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.countdownVoiceGain) return;
+    const pick = this.resolveCountdownVoiceEntry(voiceCat, actorId);
     if (!pick) return;
 
     const startNode = (voiceBuf: AudioBuffer) => {
@@ -1455,9 +1631,19 @@ export class SoundEngine {
 
     const voiceCategory = COUNTDOWN_VOICE_MAP[stepRemaining];
     if (voiceCategory && this.mix.voiceEnabled) {
+      if (stepRemaining >= 3 || this.countdownTickRunActorId === null) {
+        this.countdownTickRunActorId = this.advanceCountdownActor(false);
+      }
       // Dedicated countdown voice channel: never shares currentVoiceSource so
       // race start or stopActiveVoice() can never chop off "GO!".
-      this.playCountdownVoiceImmediate(voiceCategory, stepRemaining === 0);
+      this.playCountdownVoiceImmediate(
+        voiceCategory,
+        stepRemaining === 0,
+        this.countdownTickRunActorId
+      );
+      if (stepRemaining === 0) {
+        this.countdownTickRunActorId = null;
+      }
     }
 
     if (stepRemaining === 0) {
@@ -1626,7 +1812,7 @@ export class SoundEngine {
 
     const preGoSources: AudioBufferSourceNode[] = [];
     const goSources: AudioBufferSourceNode[] = [];
-    const entries = this.voiceManifest ?? [];
+    const chosenActorId = this.advanceCountdownActor(true);
 
     for (const step of schedule.steps) {
       const when = Math.max(ctx.currentTime, step.audioTimeSec);
@@ -1660,13 +1846,7 @@ export class SoundEngine {
         this.mix.voiceVolume > 0.01 &&
         this.countdownVoiceGain
       ) {
-        const pool = entries.filter(
-          (e) =>
-            e.category === voiceCat &&
-            e.available &&
-            (!e.characterId || e.characterId === this.activeAnnouncerId)
-        );
-        const pick = pool[0] ?? entries.find((e) => e.category === voiceCat && e.available);
+        const pick = this.resolveCountdownVoiceEntry(voiceCat, chosenActorId);
         if (pick) {
           const voiceBuf = this.voiceBuffers.get(pick.file);
           if (voiceBuf) {
@@ -1848,7 +2028,54 @@ export class SoundEngine {
     }
   }
 
+  private async ensureCountdownManifestLoaded(): Promise<VoiceManifestEntry[]> {
+    if (this.countdownManifest) return this.countdownManifest;
+    if (!this.countdownLoadPromise) {
+      const manifestUrl = resolveWebviewAssetUrl(COUNTDOWN_MANIFEST_REL);
+      this.countdownLoadPromise = fetch(manifestUrl)
+        .then(async (res) => {
+          if (!res.ok) {
+            this.countdownManifest = [];
+            return;
+          }
+          const json = (await res.json()) as {
+            entries?: Array<Partial<VoiceManifestEntry> & { text?: string }>;
+          };
+          this.countdownManifest = Array.isArray(json.entries)
+            ? json.entries
+                .filter(
+                  (
+                    entry
+                  ): entry is Partial<VoiceManifestEntry> & {
+                    text?: string;
+                    file: string;
+                    category: VoiceCategory;
+                    id: string;
+                  } => Boolean(entry && entry.id && entry.category && entry.file)
+                )
+                .map((entry) => ({
+                  id: entry.id,
+                  characterId: entry.characterId,
+                  characterName: entry.characterName,
+                  category: entry.category,
+                  file: entry.file.replace(/^\/+/, ''),
+                  startMs: entry.startMs,
+                  durationMs: entry.durationMs,
+                  caption: entry.caption ?? entry.text ?? '',
+                  available: entry.available ?? true,
+                }))
+            : [];
+        })
+        .catch(() => {
+          this.countdownManifest = [];
+        });
+    }
+    await this.countdownLoadPromise;
+    return this.countdownManifest ?? [];
+  }
+
   private async ensureVoiceManifestLoaded(): Promise<VoiceManifestEntry[]> {
+    void this.ensureCountdownManifestLoaded();
     if (this.voiceManifest) return this.voiceManifest;
     if (!this.voiceLoadPromise) {
       const manifestUrl = resolveWebviewAssetUrl(VOICE_MANIFEST_REL);
@@ -2611,6 +2838,27 @@ export class SoundEngine {
     this.preloadAfterFirstRace();
     this.setLobbyMusicWanted(false, 120);
 
+    const resolved = resolveResultVoicePriority(params.voice);
+    // Warm up the voice sprite(s) for this result category while the win/lose sting plays
+    // so the announcer/roaster/hype line lands immediately after the sting with zero dead air.
+    if (resolved && this.ctx && this.voiceManifest && this.mix.voiceEnabled && !this.mix.masterMuted) {
+      const ctxForPrefetch = this.ctx;
+      const files = new Set(
+        this.voiceManifest
+          .filter((e) => e.category === resolved.category && e.available)
+          .map((e) => e.file)
+      );
+      for (const file of files) {
+        if (!this.voiceBuffers.has(file)) {
+          void this.fetchDecodeBuffer(ctxForPrefetch, file, false)
+            .then((res) => {
+              if (res.buffer) this.voiceBuffers.set(file, res.buffer);
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+
     let stingPlayed = false;
     let scheduledVoiceAtSec: number | null = null;
     if (params.sting && this.isMusicAudible()) {
@@ -2642,7 +2890,6 @@ export class SoundEngine {
     }
 
     let voiceOutcome: VoicePlayOutcome | null = null;
-    const resolved = resolveResultVoicePriority(params.voice);
     if (resolved) {
       const opts = {
         ...(resolved.promotedTier ? { promotedTier: resolved.promotedTier } : {}),

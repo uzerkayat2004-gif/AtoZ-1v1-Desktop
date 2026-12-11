@@ -2,13 +2,28 @@ import './index.css';
 
 import { Suspense, StrictMode, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Loader2, MessageSquareQuote, Play, RefreshCw, SkipForward, Swords, X } from 'lucide-react';
+import {
+  Loader2,
+  MessageSquareQuote,
+  Play,
+  RefreshCw,
+  SkipForward,
+  Swords,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  decodeBeatChallenge,
+  type BeatChallengePayload,
+} from '../shared/beatChallenge';
+import {
+  resolveActiveKeyboardSkin,
+  resolveKeyboardHardwareVariants,
+} from '../shared/keyboardSkins';
 import { resolveInitialAppLanding } from '../shared/navigation';
 import { generateSequence } from '../shared/sequences';
 import { getViewerCupCeremonyOutcome, type CupCeremonyOutcome } from '../shared/cup';
 import {
-  persistFeatureExplainerSeenLocal,
-  readSeenFeatureExplainers,
   resolveFeatureExplainerInteraction,
   type FeatureExplainerDefinition,
   type FeatureExplainerId,
@@ -22,6 +37,7 @@ import type {
   CupFinishMatchResponse,
   CupMatch,
   CupTournamentView,
+  CustomChallengeRecordedGhost,
   CustomChallengeView,
   FriendRoom,
   FriendTauntConfig,
@@ -29,6 +45,7 @@ import type {
   GhostRun,
   InitPayload,
   KeyLogEntry,
+  LivePulseData,
   MatchState,
   PlayerProfile,
   QueueType,
@@ -36,6 +53,7 @@ import type {
   SequenceMode,
   SeriesFormat,
   SoloFinishResponse,
+  TrollChaosVariantId,
   TrollFinishResponse,
   TrollStartResponse,
   TwistFinishResponse,
@@ -43,9 +61,25 @@ import type {
 } from '../shared/types';
 import { AmbientAlphabetBg } from './components/AmbientAlphabetBg';
 import { type CreateCustomChallengeSubmitParams } from './components/CreateCustomChallengeModal';
+import { BoardsView } from './components/BoardsView';
 import { ScreenNavBar } from './components/ScreenNavBar';
 import { TopAudioControls } from './components/TopAudioControls';
 import { apiClient, syncServerClock } from './engine/apiClient';
+import { formatMs } from './engine/typingEngine';
+import {
+  loadArenaView,
+  loadCountryPickerModal,
+  loadCupCeremonyModal,
+  loadCustomChallengeView,
+  loadFeatureExplainerCard,
+  loadHowToPlayModal,
+  loadMyChallengesView,
+  loadQueueAndFriendModal,
+  loadResultView,
+  loadSettingsModal,
+  scheduleIdleChunkPreload,
+  shouldAllowFocusRefresh,
+} from './engine/navPerf';
 import {
   initOpenGame,
   installDesktopFrameGuards,
@@ -74,41 +108,34 @@ import {
 import { HomeView, type ShellNavTab } from './views/HomeView';
 import { type AnyResultPayload } from './views/ResultView';
 
-const ArenaView = lazy(() =>
-  import('./views/ArenaView').then((m) => ({ default: m.ArenaView }))
-);
-const ResultView = lazy(() =>
-  import('./views/ResultView').then((m) => ({ default: m.ResultView }))
-);
-const BoardsView = lazy(() =>
-  import('./components/BoardsView').then((m) => ({ default: m.BoardsView }))
-);
+const ArenaView = lazy(() => loadArenaView().then((m) => ({ default: m.ArenaView })));
+const ResultView = lazy(() => loadResultView().then((m) => ({ default: m.ResultView })));
 const FeatureExplainerCard = lazy(() =>
-  import('./components/FeatureExplainerCard').then((m) => ({ default: m.FeatureExplainerCard }))
+  loadFeatureExplainerCard().then((m) => ({ default: m.FeatureExplainerCard }))
 );
 const CountryPickerModal = lazy(() =>
-  import('./components/CountryPickerModal').then((m) => ({ default: m.CountryPickerModal }))
+  loadCountryPickerModal().then((m) => ({ default: m.CountryPickerModal }))
 );
 const CupCeremonyModal = lazy(() =>
-  import('./components/CupCeremonyModal').then((m) => ({ default: m.CupCeremonyModal }))
+  loadCupCeremonyModal().then((m) => ({ default: m.CupCeremonyModal }))
 );
 const CustomChallengeViewPanel = lazy(() =>
-  import('./components/CustomChallengeView').then((m) => ({ default: m.CustomChallengeViewPanel }))
+  loadCustomChallengeView().then((m) => ({ default: m.CustomChallengeViewPanel }))
 );
 const HowToPlayModal = lazy(() =>
-  import('./components/HowToPlayModal').then((m) => ({ default: m.HowToPlayModal }))
+  loadHowToPlayModal().then((m) => ({ default: m.HowToPlayModal }))
 );
 const MyChallengesView = lazy(() =>
-  import('./components/MyChallengesView').then((m) => ({ default: m.MyChallengesView }))
+  loadMyChallengesView().then((m) => ({ default: m.MyChallengesView }))
 );
 const FriendDuelModal = lazy(() =>
-  import('./components/QueueAndFriendModal').then((m) => ({ default: m.FriendDuelModal }))
+  loadQueueAndFriendModal().then((m) => ({ default: m.FriendDuelModal }))
 );
 const QueueOverlay = lazy(() =>
-  import('./components/QueueAndFriendModal').then((m) => ({ default: m.QueueOverlay }))
+  loadQueueAndFriendModal().then((m) => ({ default: m.QueueOverlay }))
 );
 const SettingsModal = lazy(() =>
-  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+  loadSettingsModal().then((m) => ({ default: m.SettingsModal }))
 );
 
 type ScreenState =
@@ -147,9 +174,11 @@ type OfflineFriendOffer = {
 function readInitialUrlAndShareTokens(): {
   roomCode: string | undefined;
   challengeId: string | undefined;
+  beatChallenge: BeatChallengePayload | null;
 } {
   let roomCode: string | undefined;
   let challengeId: string | undefined;
+  let beatChallenge: BeatChallengePayload | null = null;
   try {
     if (typeof window !== 'undefined' && window.location?.search) {
       const sp = new URLSearchParams(window.location.search);
@@ -157,11 +186,13 @@ function readInitialUrlAndShareTokens(): {
       if (qJoin && (qJoin.length === 5 || qJoin.length === 6)) roomCode = qJoin;
       const qChal = sp.get('challenge')?.trim();
       if (!challengeId && qChal) challengeId = qChal;
+      const qBeat = sp.get('beat');
+      if (qBeat) beatChallenge = decodeBeatChallenge(qBeat);
     }
   } catch {
     // ignore
   }
-  return { roomCode, challengeId };
+  return { roomCode, challengeId, beatChallenge };
 }
 
 function consumeLaunchIntent(): LaunchIntent | null {
@@ -260,6 +291,7 @@ export function App() {
         : 'today'
   );
   const [init, setInit] = useState<InitPayload | null>(null);
+  const [livePulse, setLivePulse] = useState<LivePulseData | null>(null);
   const [cup, setCup] = useState<CupTournamentView | null>(null);
   const [cupLoading, setCupLoading] = useState(false);
   const [cupJoining, setCupJoining] = useState(false);
@@ -268,6 +300,7 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [screen, setScreen] = useState<ScreenState>({ kind: 'home' });
   const screenHistoryRef = useRef<ScreenState[]>([]);
+  const lastInitRefreshAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (screen.kind !== 'arena') {
@@ -294,20 +327,56 @@ export function App() {
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [howToPlayOpen, setHowToPlayOpen] = useState(false);
-  const [touchOnlyNotice, setTouchOnlyNotice] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return (
-      window.matchMedia('(pointer: coarse)').matches &&
-      !window.matchMedia('(any-pointer: fine)').matches
-    );
-  });
-  const [touchNoticeDismissed, setTouchNoticeDismissed] = useState(false);
+  const handleCloseHowToPlay = useCallback(() => setHowToPlayOpen(false), []);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [pendingRankedQueue, setPendingRankedQueue] = useState(false);
   const [activeQueue, setActiveQueue] = useState<QueueType | null>(null);
   const [voiceCaption, setVoiceCaption] = useState<ActiveVoiceCaption | null>(null);
   const [initialUrlTokens] = useState(() => readInitialUrlAndShareTokens());
+  const [pendingBeatChallenge, setPendingBeatChallenge] = useState<BeatChallengePayload | null>(
+    () => initialUrlTokens.beatChallenge
+  );
+  const [activeBeatChallenge, setActiveBeatChallenge] = useState<BeatChallengePayload | null>(null);
   const [friendOpen, setFriendOpen] = useState(false);
+  const [initialModesSub] = useState<'grid' | 'dojo'>('grid');
+
+  useEffect(() => {
+    apiClient.trackFunnelEvent('page_view');
+    if (initialUrlTokens.beatChallenge) {
+      apiClient.trackFunnelEvent('beat_link_opened');
+    }
+  }, [initialUrlTokens.beatChallenge]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const { dataset } = document.documentElement;
+    const activeSkin = resolveActiveKeyboardSkin(settings.keyboardSkin, init?.profile);
+    if (activeSkin === 'classic') {
+      delete dataset.kbSkin;
+    } else {
+      dataset.kbSkin = activeSkin;
+    }
+    const { capShape, finish, lighting } = resolveKeyboardHardwareVariants(settings);
+    if (capShape === 'cherry') {
+      delete dataset.kbShape;
+    } else {
+      dataset.kbShape = capShape;
+    }
+    if (finish === 'satin') {
+      delete dataset.kbFinish;
+    } else {
+      dataset.kbFinish = finish;
+    }
+    if (lighting === 'clean') {
+      delete dataset.kbLighting;
+    } else {
+      dataset.kbLighting = lighting;
+    }
+  }, [
+    settings,
+    init?.profile,
+  ]);
+
   const [autoCreateFriendRoom, setAutoCreateFriendRoom] = useState(false);
   const [refreshingBoards, setRefreshingBoards] = useState(false);
   const [lastDojo, setLastDojo] = useState<{
@@ -322,6 +391,13 @@ export function App() {
   const [customCreating, setCustomCreating] = useState(false);
   const [customCreateError, setCustomCreateError] = useState<string | null>(null);
   const [joiningCodeLoading, setJoiningCodeLoading] = useState(false);
+  const [customDraftParams, setCustomDraftParams] =
+    useState<CreateCustomChallengeSubmitParams | null>(null);
+  const [recordedDraftGhost, setRecordedDraftGhost] =
+    useState<CustomChallengeRecordedGhost | null>(null);
+  const [sessionBestDraftGhost, setSessionBestDraftGhost] =
+    useState<CustomChallengeRecordedGhost | null>(null);
+  const [hubInitialStep, setHubInitialStep] = useState<'list' | 'create'>('list');
   const [postDataChallengeId] = useState<string | null>(() => {
     try {
       if (typeof window !== 'undefined' && window.location?.search) {
@@ -333,8 +409,8 @@ export function App() {
     }
   });
   const [activeToast, setActiveToast] = useState<ToastPayload | null>(null);
-  const [hostMuted, setHostMuted] = useState(false);
   const [hostPaused, setHostPaused] = useState(false);
+  const [hostMuted, setHostMuted] = useState(false);
   const [hubRefreshSeq, setHubRefreshSeq] = useState(0);
   const [offlineFriendOffer, setOfflineFriendOffer] = useState<OfflineFriendOffer | null>(null);
   const [ghostLoading, setGhostLoading] = useState(false);
@@ -343,9 +419,6 @@ export function App() {
     dayKey: string;
     outcome: CupCeremonyOutcome;
   } | null>(null);
-  const [localSeenFeatureExplainers, setLocalSeenFeatureExplainers] = useState<
-    Partial<Record<string, boolean>>
-  >({});
   const [activeFeatureExplainer, setActiveFeatureExplainer] = useState<{
     feature: FeatureExplainerDefinition;
     audioStatus: ExplainerPlaybackState;
@@ -373,6 +446,7 @@ export function App() {
     setOfflineFriendOffer(null);
     setCupCeremony(null);
     setActiveFeatureExplainer(null);
+    setActiveBeatChallenge(null);
     setHomeTab('today');
     setScreen({ kind: 'home' });
   }, []);
@@ -439,86 +513,14 @@ export function App() {
     [init?.postDayKey]
   );
 
-  const handleMarkFeatureExplainerSeen = useCallback(
-    (featureId: FeatureExplainerId) => {
-      const userId = init?.profile?.userId ?? null;
-      setLocalSeenFeatureExplainers((prev) => ({ ...prev, [featureId]: true }));
-      persistFeatureExplainerSeenLocal(
-        featureId,
-        typeof window !== 'undefined' ? window.localStorage : null,
-        userId
-      );
-      if (userId) {
-        void apiClient.markVoiceFeatureExplainerSeen(featureId).catch(() => undefined);
-      }
-      setInit((prev) =>
-        prev?.voiceState
-          ? {
-              ...prev,
-              voiceState: {
-                ...prev.voiceState,
-                seenFeatureExplainers: {
-                  ...prev.voiceState.seenFeatureExplainers,
-                  [featureId]: true,
-                },
-              },
-            }
-          : prev
-      );
-    },
-    [init?.profile?.userId]
-  );
-
+  // Frictionless FTUE: never block tab or mode entry with first-visit explainer modals.
+  // Players can open any feature explainer on demand via the "?" help button (handleReplayFeatureExplainer).
   const handleTriggerFeature = useCallback(
-    (featureId: FeatureExplainerId, onContinue: () => void) => {
+    (_featureId: FeatureExplainerId, onContinue: () => void) => {
       soundEngine.unlockFromGesture();
-      const seenMap = readSeenFeatureExplainers({
-        serverSeen: init?.voiceState?.seenFeatureExplainers,
-        localSeen: localSeenFeatureExplainers,
-        storage: typeof window !== 'undefined' ? window.localStorage : null,
-        userId: init?.profile?.userId ?? null,
-      });
-      const decision = resolveFeatureExplainerInteraction({
-        featureId,
-        seenMap,
-        soundMuted: settings.masterMuted || !settings.voiceEnabled,
-        isReplay: false,
-      });
-      if (!decision.showCard) {
-        onContinue();
-        return;
-      }
-      if (decision.markSeen) {
-        handleMarkFeatureExplainerSeen(featureId);
-      }
-      const seq = ++featureExplainerSeqRef.current;
-      setActiveFeatureExplainer({
-        feature: decision.feature,
-        audioStatus: decision.playAudio ? 'loading' : 'fallback',
-        onContinue,
-      });
-      if (decision.playAudio) {
-        void soundEngine.playFeatureExplainer(featureId, {
-          suppressCaption: true,
-          onPlaybackState: (nextState) => {
-            if (featureExplainerSeqRef.current !== seq) return;
-            setActiveFeatureExplainer((prev) =>
-              prev && prev.feature.featureId === featureId
-                ? { ...prev, audioStatus: nextState }
-                : prev
-            );
-          },
-        });
-      }
+      onContinue();
     },
-    [
-      handleMarkFeatureExplainerSeen,
-      init?.profile?.userId,
-      init?.voiceState?.seenFeatureExplainers,
-      localSeenFeatureExplainers,
-      settings.masterMuted,
-      settings.voiceEnabled,
-    ]
+    []
   );
 
   const handleReplayFeatureExplainer = useCallback(
@@ -560,22 +562,6 @@ export function App() {
     nextAction?.();
   }, [activeFeatureExplainer]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const coarseMq = window.matchMedia('(pointer: coarse)');
-    const fineMq = window.matchMedia('(any-pointer: fine)');
-    const syncTouchOnly = () => {
-      setTouchOnlyNotice(coarseMq.matches && !fineMq.matches);
-    };
-    syncTouchOnly();
-    coarseMq.addEventListener?.('change', syncTouchOnly);
-    fineMq.addEventListener?.('change', syncTouchOnly);
-    return () => {
-      coarseMq.removeEventListener?.('change', syncTouchOnly);
-      fineMq.removeEventListener?.('change', syncTouchOnly);
-    };
-  }, []);
-
   // Defer audio preloading until after first user interaction or mode entry so initial first-frame boot is lightweight.
 
   // Trigger Cup Winner / Podium Ceremony once per finished Cup day on first open
@@ -606,7 +592,7 @@ export function App() {
     }
   }, [init]);
 
-  // First-ever visit: play the 10-second welcome explaining AtoZ once ever on first gesture (unless click already triggered an explainer/race)
+  // First-ever visit: play the 10-second welcome explaining AtoZ once ever on first gesture (once inside the playable game)
   useEffect(() => {
     if (!init || screen.kind !== 'home' || welcomeTriggeredRef.current) return;
     const seenInServer = Boolean(init.voiceState?.welcomeSeen);
@@ -635,9 +621,11 @@ export function App() {
     };
 
     window.addEventListener('pointerdown', triggerOnce, { capture: true, once: true, passive: true });
+    window.addEventListener('touchstart', triggerOnce, { capture: true, once: true, passive: true });
     window.addEventListener('keydown', triggerOnce, { capture: true, once: true });
     return () => {
       window.removeEventListener('pointerdown', triggerOnce, { capture: true });
+      window.removeEventListener('touchstart', triggerOnce, { capture: true });
       window.removeEventListener('keydown', triggerOnce, { capture: true });
     };
   }, [init, markWelcomeSeenEverywhere, screen.kind]);
@@ -655,13 +643,34 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (homeTab !== 'cup' || !init?.postDayKey || cup) return;
+    let active = true;
+    void apiClient
+      .getCupState(init.postDayKey)
+      .then((view) => {
+        if (active) setCup(view);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [cup, homeTab, init?.postDayKey]);
+
   const refreshInit = useCallback(async () => {
+    lastInitRefreshAtRef.current = Date.now();
     try {
       await syncServerClock();
       const data = await apiClient.getInit(postDataChallengeId);
       setLoadError(null);
       setInit(data);
       void refreshCup(data.postDayKey);
+      void apiClient
+        .getLivePulse(data.postDayKey)
+        .then((pulse) => {
+          if (pulse) setLivePulse(pulse);
+        })
+        .catch(() => undefined);
       return data;
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to connect to game server.');
@@ -714,8 +723,18 @@ export function App() {
     const unsubGuards = installDesktopFrameGuards(() => {
       // Blur/visibility change hook keeps desktop keyboard focus clean
     });
+    const onVisibility = () => {
+      const hidden = typeof document !== 'undefined' && document.hidden;
+      setHostPaused(hidden);
+      soundEngine.handleVisibilityChange(hidden);
+      if (hidden) {
+        soundEngine.stopActiveVoice();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       unsubOg();
+      document.removeEventListener('visibilitychange', onVisibility);
       unsubGuards();
     };
   }, []);
@@ -736,9 +755,13 @@ export function App() {
   useEffect(() => {
     const unlock = () => soundEngine.unlockFromGesture();
     window.addEventListener('pointerdown', unlock, { capture: true, once: true, passive: true });
+    window.addEventListener('touchstart', unlock, { capture: true, once: true, passive: true });
+    window.addEventListener('touchend', unlock, { capture: true, once: true, passive: true });
     window.addEventListener('keydown', unlock, { capture: true, once: true });
     return () => {
       window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('touchstart', unlock, { capture: true });
+      window.removeEventListener('touchend', unlock, { capture: true });
       window.removeEventListener('keydown', unlock, { capture: true });
     };
   }, []);
@@ -758,6 +781,12 @@ export function App() {
         setLoadError(null);
         setInit(data);
         hydrateServerMusicPrefs(data.profile);
+        void apiClient
+          .getLivePulse(data.postDayKey)
+          .then((pulse) => {
+            if (active && pulse) setLivePulse(pulse);
+          })
+          .catch(() => undefined);
         void refreshCup(data.postDayKey).then((cupView) => {
           if (
             active &&
@@ -1162,8 +1191,22 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    return scheduleIdleChunkPreload();
+  }, []);
+
+  useEffect(() => {
+    if (lastInitRefreshAtRef.current === 0) {
+      lastInitRefreshAtRef.current = Date.now();
+    }
     const onFocus = () => {
-      if (screen.kind !== 'arena') {
+      const now = Date.now();
+      if (
+        shouldAllowFocusRefresh(lastInitRefreshAtRef.current, now, {
+          hidden: typeof document !== 'undefined' && document.hidden,
+          online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+          screenKind: screen.kind,
+        })
+      ) {
         void refreshInit();
       }
     };
@@ -1176,6 +1219,7 @@ export function App() {
   const launchSoloRace = useCallback(
     async (mode: 'solo-daily' | 'sprint') => {
       try {
+        setActiveBeatChallenge(null);
         await syncServerClock();
         const race = await apiClient.startRace({ mode });
         setScreen({
@@ -1184,6 +1228,39 @@ export function App() {
         });
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Unable to start race');
+      }
+    },
+    [init]
+  );
+
+  const launchBeatChallengeRace = useCallback(
+    async (challenge: BeatChallengePayload) => {
+      try {
+        soundEngine.unlockFromGesture();
+        await syncServerClock();
+        const baseRace = await apiClient.startRace({ mode: 'sprint' });
+        const ghostRace: RaceStartResponse = {
+          ...baseRace,
+          challengeName: `Beat ${challenge.name} (${formatMs(challenge.timeMs)})`,
+          sequence: challenge.sequence,
+          ghosts: [
+            {
+              userId: 'beat-rival',
+              username: challenge.name,
+              avatarUrl: null,
+              totalMs: challenge.timeMs,
+              offsetsMs: challenge.offsetsMs,
+            },
+          ],
+        };
+        setActiveBeatChallenge(challenge);
+        setPendingBeatChallenge(null);
+        setScreen({
+          kind: 'arena',
+          session: { kind: 'solo', race: ghostRace, viewer: init?.profile ?? null },
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to launch ghost challenge');
       }
     },
     [init]
@@ -1204,6 +1281,7 @@ export function App() {
 
   const handleTwistComplete = useCallback(
     (data: TwistFinishResponse, twistSession: TwistStartResponse, keyLog: KeyLogEntry[]) => {
+      apiClient.trackFunnelEvent('race_finish');
       setResultSeq((s) => s + 1);
       setScreen({
         kind: 'result',
@@ -1223,10 +1301,10 @@ export function App() {
     [init?.postNumber, init?.profile, refreshInit]
   );
 
-  const launchTrollRace = useCallback(async () => {
+  const launchTrollRace = useCallback(async (variantId?: TrollChaosVariantId) => {
     try {
       await syncServerClock();
-      const trollSession = await apiClient.startTroll(init?.todayKey);
+      const trollSession = await apiClient.startTroll(init?.todayKey, variantId);
       setScreen({
         kind: 'arena',
         session: { kind: 'troll', trollSession, viewer: init?.profile ?? null },
@@ -1238,6 +1316,7 @@ export function App() {
 
   const handleTrollComplete = useCallback(
     (data: TrollFinishResponse, trollSession: TrollStartResponse, keyLog: KeyLogEntry[]) => {
+      apiClient.trackFunnelEvent('race_finish');
       setResultSeq((s) => s + 1);
       setScreen({
         kind: 'result',
@@ -1287,15 +1366,20 @@ export function App() {
       customSession: CustomChallengeStartPayload,
       _keyLog: KeyLogEntry[]
     ) => {
-      if (data.isHostSetup && data.passed) {
-        setCustomQuota(data.view.remainingDailyQuota);
-        setHubRefreshSeq((n) => n + 1);
-        showToast({
-          appearance: 'success',
-          text: 'Challenge live! Copy Link, Share, or manage it in Active.',
+      if (data.isDraftSetup && data.passed && data.proposedHostGhost) {
+        const g = data.proposedHostGhost;
+        setSessionBestDraftGhost((prev) => {
+          if (
+            !prev ||
+            prev.ruleId !== g.ruleId ||
+            prev.limitMs !== g.limitMs ||
+            prev.sequence.join('') !== g.sequence.join('') ||
+            g.timeMs < prev.timeMs
+          ) {
+            return g;
+          }
+          return prev;
         });
-        setScreen({ kind: 'my-challenges' });
-        return;
       }
       setResultSeq((s) => s + 1);
       setScreen({
@@ -1312,6 +1396,7 @@ export function App() {
 
   const openChallengesHub = useCallback(() => {
     setCustomCreateError(null);
+    setHubInitialStep('list');
     navigateScreen({ kind: 'my-challenges' });
     if (init?.profile) {
       void apiClient
@@ -1320,6 +1405,51 @@ export function App() {
         .catch(() => undefined);
     }
   }, [init?.profile, navigateScreen]);
+
+  const launchDraftGhostRun = useCallback(
+    async (params: CreateCustomChallengeSubmitParams) => {
+      if (!init?.profile) {
+        handleRequireLogin();
+        return;
+      }
+      setCustomDraftParams(params);
+      setCustomCreateError(null);
+      setCustomCreating(true);
+      try {
+        await syncServerClock();
+        const draftSession = await apiClient.startDraftGhostRun({
+          mode: params.mode,
+          ruleId: params.ruleId,
+          limitSec: params.limitSec,
+          customLetters: params.customLetters,
+          taunts: params.taunts,
+        });
+        setSessionBestDraftGhost((prev) =>
+          prev &&
+          prev.ruleId === draftSession.ruleId &&
+          prev.limitMs === draftSession.limitMs &&
+          prev.sequence.join('') === draftSession.sequence.join('')
+            ? prev
+            : null
+        );
+        setScreen({
+          kind: 'arena',
+          session: {
+            kind: 'custom-challenge',
+            customSession: draftSession,
+            viewer: init.profile,
+          },
+        });
+      } catch (err) {
+        setCustomCreateError(
+          err instanceof Error ? err.message : 'Unable to start base ghost practice run.'
+        );
+      } finally {
+        setCustomCreating(false);
+      }
+    },
+    [handleRequireLogin, init]
+  );
 
   const handleJoinChallengeByCode = useCallback(async (code: string) => {
     setJoiningCodeLoading(true);
@@ -1349,18 +1479,24 @@ export function App() {
       try {
         const res = await apiClient.createCustomChallenge(params);
         setCustomQuota(res.view.remainingDailyQuota);
+        setCustomDraftParams(null);
+        setRecordedDraftGhost(null);
+        setSessionBestDraftGhost(null);
+        setHubInitialStep('list');
         if (res.view.challenge.status === 'awaiting-host') {
           await launchCustomChallengeRun(res.challengeId, true);
           return false;
         }
         setHubRefreshSeq((n) => n + 1);
-        setScreen({ kind: 'my-challenges' });
+        setScreen({ kind: 'custom-challenge', view: res.view });
         showToast({
           appearance: 'success',
           text:
             res.view.challenge.mode === 'live'
-              ? 'Live Challenge created! Copy Link or Share from Active.'
-              : 'Challenge created using your personal best ghost!',
+              ? 'Live Challenge created! Copy Link or Share below.'
+              : res.view.challenge.hostTimeMs !== null
+                ? 'Challenge created & live with your base ghost!'
+                : 'Challenge created!',
         });
         return true;
       } catch (err) {
@@ -1425,12 +1561,15 @@ export function App() {
     (summary: {
       code: string;
       mode: 'race' | 'record';
+      sequenceMode: SequenceMode;
       friendName: string;
       friendGhost: GhostRun | null;
       timeMs: number | null;
       won: boolean | null;
       accuracyPct: number;
       completed: boolean;
+      sequence: string[];
+      keyLog: KeyLogEntry[];
       taunts?: FriendTauntConfig | undefined;
     }) => {
       setResultSeq((s) => s + 1);
@@ -1447,6 +1586,7 @@ export function App() {
 
   const handleSoloComplete = useCallback(
     (data: SoloFinishResponse, race: RaceStartResponse, keyLog: KeyLogEntry[]) => {
+      apiClient.trackFunnelEvent('race_finish');
       // Immediately patch in-game board & viewer solo status from the finish response
       // so Top 3 and Rankings reflect the new run right away without waiting for a reload.
       setInit((prev) => {
@@ -1581,6 +1721,7 @@ export function App() {
 
       const viewerId = init?.profile?.userId ?? finalMatch.playerIds[0];
       const streakAfter = finalMatch.streakUpdate?.streak ?? init?.profile?.streak ?? 0;
+      apiClient.trackFunnelEvent('race_finish');
       setResultSeq((s) => s + 1);
       setScreen({
         kind: 'result',
@@ -1859,16 +2000,57 @@ export function App() {
 
   const showFriendDialog = Boolean(init.profile) && friendOpen;
 
+  const renderVoiceCaptionBanner = (inArena: boolean) => {
+    if (!voiceCaption || !settings.captionsEnabled) return null;
+    return (
+      <div
+        className={
+          inArena
+            ? 'pointer-events-auto mx-auto w-full max-w-md px-1'
+            : 'sticky top-0 z-40 mx-auto w-full max-w-4xl px-3 pt-2'
+        }
+        data-testid="voice-caption-banner"
+      >
+        <div
+          className={`pointer-events-auto flex items-center gap-2 rounded-2xl border border-accent/40 bg-[var(--color-surface)] font-bold text-ink shadow-md ${
+            inArena ? 'px-3 py-1.5 text-[11px]' : 'px-3.5 py-2 text-xs'
+          }`}
+        >
+          <MessageSquareQuote className="h-4 w-4 shrink-0 text-accent" />
+          <div className="min-w-0 flex-1 leading-snug">
+            {voiceCaption.characterName && (
+              <span className="mr-1.5 hidden font-mono text-[10px] font-extrabold uppercase tracking-wider text-accent sm:inline">
+                {voiceCaption.characterName}:
+              </span>
+            )}
+            <span>{voiceCaption.caption}</span>
+          </div>
+          {voiceCaption.skippable && (
+            <button
+              type="button"
+              onClick={() => soundEngine.stopActiveVoice()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-black/8 px-2 py-1 font-mono text-[10px] font-extrabold text-ink-2 transition hover:bg-danger/15 hover:text-danger dark:bg-white/10"
+              data-testid="caption-skip-btn"
+            >
+              <SkipForward className="h-3 w-3" />
+              Skip
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="dot-matrix relative min-h-dvh overflow-x-hidden bg-[var(--color-bg)] text-ink">
       {activeToast && (
         <div
-          className={`fixed top-3 right-3 z-50 flex max-w-sm items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg backdrop-blur-md ${
+          className={`fixed top-3 right-3 z-50 flex max-w-sm items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg ${
             activeToast.appearance === 'error'
-              ? 'border-danger/50 bg-rose-950/90 text-rose-100'
+              ? 'border-danger/50 bg-rose-950/96 text-rose-100'
               : activeToast.appearance === 'success'
-                ? 'border-win/50 bg-emerald-950/90 text-emerald-100'
-                : 'border-accent/40 bg-[var(--color-surface)]/95 text-ink'
+                ? 'border-win/50 bg-emerald-950/96 text-emerald-100'
+                : 'border-accent/40 bg-[var(--color-surface)]/98 text-ink'
           }`}
           role="status"
           data-testid="inapp-toast"
@@ -1888,50 +2070,65 @@ export function App() {
         <AmbientAlphabetBg theme={theme} hidden={!settings.showAmbientBg} dimmed />
       )}
 
-      {/* Voice / Explainer / Roast / Hype Caption Banner (in-flow so it never covers cards or buttons) */}
-      {voiceCaption && settings.captionsEnabled && (
-        <div
-          className={
-            screen.kind === 'arena'
-              ? 'pointer-events-none fixed bottom-2 left-1/2 z-50 w-full max-w-md -translate-x-1/2 px-3 sm:bottom-4'
-              : 'sticky top-0 z-40 mx-auto w-full max-w-4xl px-3 pt-2'
-          }
-          data-testid="voice-caption-banner"
-        >
-          <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-accent/40 bg-[var(--color-surface)]/98 px-3.5 py-2 text-xs font-bold text-ink shadow-md backdrop-blur-md">
-            <MessageSquareQuote className="h-4 w-4 shrink-0 text-accent" />
-            <div className="min-w-0 flex-1 leading-snug">
-              {voiceCaption.characterName && (
-                <span className="mr-1.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-accent">
-                  {voiceCaption.characterName}:
-                </span>
-              )}
-              <span>{voiceCaption.caption}</span>
-            </div>
-            {voiceCaption.skippable && (
-              <button
-                type="button"
-                onClick={() => soundEngine.stopActiveVoice()}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-black/8 px-2 py-1 font-mono text-[10px] font-extrabold text-ink-2 transition hover:bg-danger/15 hover:text-danger dark:bg-white/10"
-                data-testid="caption-skip-btn"
-              >
-                <SkipForward className="h-3 w-3" />
-                Skip
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Voice / Explainer / Roast / Hype Caption Banner (sticky top outside Arena; in-flow above keyboard inside Arena) */}
+      {screen.kind !== 'arena' && renderVoiceCaptionBanner(false)}
 
       <div className="relative z-10">
+        {screen.kind === 'home' && pendingBeatChallenge && (
+          <div
+            className="mx-auto w-full max-w-3xl px-3.5 pt-2.5 sm:px-6 lg:px-8"
+            data-testid="beat-challenge-banner"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent/45 bg-accent/10 px-3.5 py-2.5 shadow-sm">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-[var(--color-accent-ink)]">
+                  <Zap className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-ink sm:text-sm">
+                    {pendingBeatChallenge.name} challenged you to beat{' '}
+                    <span className="font-mono text-accent">
+                      {formatMs(pendingBeatChallenge.timeMs)}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] font-semibold text-ink-2">
+                    {pendingBeatChallenge.modeLabel} · Live split-for-split ghost ready
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void launchBeatChallengeRace(pendingBeatChallenge)}
+                  className="btn btn-primary btn-sm"
+                  data-testid="beat-challenge-start-btn"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Race Ghost Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingBeatChallenge(null)}
+                  className="btn btn-ghost btn-sm px-1.5"
+                  aria-label="Dismiss challenge banner"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {screen.kind === 'home' && (
           <HomeView
             init={init}
+            livePulse={livePulse}
             cup={cup}
             cupLoading={cupLoading}
             cupJoining={cupJoining}
             cupStartingMatch={cupStartingMatch}
             activeTab={homeTab}
+            initialModesSub={initialModesSub}
             onSelectTab={(t) => {
               setHomeTab(t);
               if (t === 'cup') void refreshCup(init.postDayKey);
@@ -1942,6 +2139,9 @@ export function App() {
             onToggleMusic={handleToggleMusic}
             soundMuted={settings.masterMuted}
             onToggleSound={toggleSound}
+            settings={settings}
+            audioProfile={audioProfile}
+            onUpdateSetting={handleUpdateSetting}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenHowToPlay={() => setHowToPlayOpen(true)}
             onUpdatePlayerName={handleUpdatePlayerName}
@@ -1984,16 +2184,10 @@ export function App() {
                 compact
               />
             </div>
-            <Suspense
-              fallback={
-                <div className="flex min-h-[240px] items-center justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-accent" />
-                </div>
-              }
-            >
-              <BoardsView
+            <BoardsView
               boards={init.boards}
               cupSummary={init.cupSummary}
+              livePulse={livePulse}
               dayKey={init.postDayKey}
               profile={init.profile}
               rankedStanding={init.rankedStanding}
@@ -2005,7 +2199,6 @@ export function App() {
               onRefresh={() => void handleRefreshBoards()}
               refreshing={refreshingBoards}
             />
-            </Suspense>
             {init.todayPostUrl && (
               <div className="mx-auto max-w-3xl px-4 pt-3 pb-4 text-center text-xs text-ink-3">
                 Today&apos;s post link:{' '}
@@ -2030,12 +2223,23 @@ export function App() {
             }
           >
             <MyChallengesView
+            key={`hub-${hubInitialStep}-${hubRefreshSeq}`}
             loggedIn={Boolean(init.profile)}
             remainingQuota={customQuota}
             creating={customCreating}
             createError={customCreateError}
             joiningCodeLoading={joiningCodeLoading}
             refreshSeq={hubRefreshSeq}
+            initialStep={hubInitialStep}
+            draftParams={customDraftParams}
+            recordedDraftGhost={recordedDraftGhost}
+            onRecordDraftGhost={(params) => void launchDraftGhostRun(params)}
+            onClearDraft={() => {
+              setCustomDraftParams(null);
+              setRecordedDraftGhost(null);
+              setSessionBestDraftGhost(null);
+              setHubInitialStep('list');
+            }}
             todayPostUrl={init.todayPostUrl}
             musicEnabled={isMusicUiEnabled}
             onToggleMusic={handleToggleMusic}
@@ -2134,6 +2338,7 @@ export function App() {
             session={screen.session}
             settings={settings}
             theme={theme}
+            arenaCaptionBanner={renderVoiceCaptionBanner(true)}
             onToggleTheme={toggleTheme}
             audioProfile={audioProfile}
             onChangeAudio={setAudioProfile}
@@ -2165,16 +2370,250 @@ export function App() {
             onCupComplete={handleCupComplete}
             onTwistComplete={handleTwistComplete}
             onTrollComplete={handleTrollComplete}
+            onSwitchTrollVariant={(variantId) => void launchTrollRace(variantId)}
             onCustomComplete={handleCustomComplete}
             onFriendGhostComplete={handleFriendGhostComplete}
+            onLeaveMidRun={(snapshot) => {
+              const s = screen.session;
+              const fallbackProfile = init.profile ?? createGuestProfile();
+              if (s.kind === 'solo') {
+                setResultSeq((n) => n + 1);
+                setScreen({
+                  kind: 'result',
+                  payload: {
+                    kind: 'solo',
+                    mode: s.race.mode,
+                    challengeName: s.race.challengeName,
+                    dayKey: s.race.dayKey,
+                    postNumber: s.race.postNumber ?? init.postNumber,
+                    sequence: snapshot.sequence,
+                    keyLog: snapshot.keyLog,
+                    viewer: s.viewer ?? init.profile,
+                    leftEarly: true,
+                    data: {
+                      accepted: false,
+                      unverified: false,
+                      timeMs: null,
+                      completed: false,
+                      passed: false,
+                      limitMs: s.race.limitMs,
+                      reachedIndex: snapshot.cursor,
+                      totalLetters: snapshot.sequence.length,
+                      accuracyPct: snapshot.accuracyPct,
+                      isOfficialFirstFinish: false,
+                      isPractice: s.race.isPractice,
+                      isNewPb: false,
+                      rank: null,
+                      totalPlayers: init.soloStatus.totalPlayers,
+                      percentileFaster: null,
+                      streak: fallbackProfile.streak,
+                      bestStreak: fallbackProfile.bestStreak,
+                      ghostsBeaten: 0,
+                      ghostsTotal: s.race.ghosts.length,
+                      canShare: false,
+                      sharedToday: init.soloStatus.sharedToday,
+                      profile: fallbackProfile,
+                    },
+                  },
+                });
+                return;
+              }
+              if (s.kind === 'friend-ghost') {
+                setResultSeq((n) => n + 1);
+                setScreen({
+                  kind: 'result',
+                  payload: {
+                    kind: 'friend-ghost',
+                    code: s.code,
+                    mode: s.mode,
+                    sequenceMode: s.sequenceMode,
+                    friendName: s.friendName,
+                    friendGhost: s.friendGhost,
+                    timeMs: null,
+                    won: s.mode === 'race' ? false : null,
+                    accuracyPct: snapshot.accuracyPct,
+                    completed: false,
+                    sequence: [...snapshot.sequence],
+                    keyLog: [...snapshot.keyLog],
+                    taunts: s.taunts,
+                    leftEarly: true,
+                  },
+                });
+                return;
+              }
+              if (s.kind === 'bot-dojo') {
+                setResultSeq((n) => n + 1);
+                setScreen({
+                  kind: 'result',
+                  payload: {
+                    kind: 'dojo',
+                    botName: s.bot.name,
+                    botElo: s.bot.elo,
+                    won: false,
+                    playerScore: 0,
+                    opponentScore: 0,
+                    bestSplitMs: 0,
+                    avgAccuracyPct: snapshot.accuracyPct,
+                    leftEarly: true,
+                  },
+                });
+                return;
+              }
+              if (s.kind === 'twist') {
+                setResultSeq((n) => n + 1);
+                setScreen({
+                  kind: 'result',
+                  payload: {
+                    kind: 'twist',
+                    twistSession: s.twistSession,
+                    dayKey: s.twistSession.dayKey,
+                    postNumber: s.twistSession.postNumber ?? init.postNumber,
+                    sequence: snapshot.sequence,
+                    keyLog: snapshot.keyLog,
+                    viewer: s.viewer ?? init.profile,
+                    leftEarly: true,
+                    data: {
+                      accepted: false,
+                      timeMs: null,
+                      completed: false,
+                      passed: false,
+                      beatBoss: false,
+                      deadAtLetter: null,
+                      bossTargetMs: s.twistSession.bossTargetMs,
+                      boss: s.twistSession.boss,
+                      twist: s.twistSession.twist,
+                      limitMs: s.twistSession.limitMs,
+                      reachedIndex: snapshot.cursor,
+                      totalLetters: snapshot.sequence.length,
+                      accuracyPct: snapshot.accuracyPct,
+                      isOfficialFirstFinish: false,
+                      isPractice: s.twistSession.isPractice,
+                      rank: null,
+                      totalPlayers: init.twistStatus.totalPlayers,
+                      twistStreak: fallbackProfile.twistStreak ?? 0,
+                      bestTwistStreak: fallbackProfile.bestTwistStreak ?? 0,
+                      beatenByCount: 0,
+                      profile: fallbackProfile,
+                    },
+                  },
+                });
+                return;
+              }
+              if (s.kind === 'troll') {
+                setResultSeq((n) => n + 1);
+                setScreen({
+                  kind: 'result',
+                  payload: {
+                    kind: 'troll',
+                    trollSession: s.trollSession,
+                    dayKey: s.trollSession.dayKey,
+                    postNumber: s.trollSession.postNumber ?? init.postNumber,
+                    sequence: snapshot.sequence,
+                    keyLog: snapshot.keyLog,
+                    viewer: s.viewer ?? init.profile,
+                    leftEarly: true,
+                    data: {
+                      accepted: false,
+                      timeMs: null,
+                      rawTypingMs: null,
+                      completed: false,
+                      passed: false,
+                      beatGremlin: false,
+                      badgeNewlyUnlocked: false,
+                      gremlinTargetMs: s.trollSession.gremlinTargetMs,
+                      gremlinLine: 'Tap Play again to face The Gremlin.',
+                      pranksSurvived: [],
+                      penaltyMs: 0,
+                      limitMs: s.trollSession.limitMs,
+                      reachedIndex: snapshot.cursor,
+                      totalLetters: snapshot.sequence.length,
+                      accuracyPct: snapshot.accuracyPct,
+                      isOfficialFirstFinish: false,
+                      isPractice: s.trollSession.isPractice,
+                      rank: null,
+                      totalPlayers: init.trollStatus?.totalPlayers ?? 0,
+                      trollStreak: fallbackProfile.trollStreak ?? 0,
+                      bestTrollStreak: fallbackProfile.bestTrollStreak ?? 0,
+                      beatenByCount: init.trollStatus?.beatenByCount ?? 0,
+                      profile: fallbackProfile,
+                    },
+                  },
+                });
+                return;
+              }
+              if (s.kind === 'custom-challenge') {
+                const cs = s.customSession;
+                if (cs.isDraftSetup) {
+                  setResultSeq((n) => n + 1);
+                  setScreen({
+                    kind: 'result',
+                    payload: {
+                      kind: 'custom-challenge',
+                      customSession: cs,
+                      leftEarly: true,
+                      data: {
+                        accepted: false,
+                        isHostSetup: true,
+                        isDraftSetup: true,
+                        timeMs: null,
+                        completed: false,
+                        passed: false,
+                        beatHost: false,
+                        deadAtLetter: null,
+                        reachedIndex: snapshot.cursor,
+                        totalLetters: snapshot.sequence.length,
+                        accuracyPct: snapshot.accuracyPct,
+                      },
+                    },
+                  });
+                  return;
+                }
+                void apiClient
+                  .getCustomChallenge(cs.challengeId)
+                  .then((res) => {
+                    setResultSeq((n) => n + 1);
+                    setScreen({
+                      kind: 'result',
+                      payload: {
+                        kind: 'custom-challenge',
+                        customSession: cs,
+                        leftEarly: true,
+                        data: {
+                          accepted: false,
+                          isHostSetup: cs.isHostSetup,
+                          timeMs: null,
+                          completed: false,
+                          passed: false,
+                          beatHost: false,
+                          deadAtLetter: null,
+                          reachedIndex: snapshot.cursor,
+                          totalLetters: snapshot.sequence.length,
+                          accuracyPct: snapshot.accuracyPct,
+                          view: res.view,
+                        },
+                      },
+                    });
+                  })
+                  .catch(() => openChallengesHub());
+              }
+            }}
             onExitArena={() => {
               if (screen.session.kind === 'custom-challenge') {
+                if (screen.session.customSession.isDraftSetup) {
+                  setHubInitialStep('create');
+                  setScreen({ kind: 'my-challenges' });
+                  return;
+                }
                 const cid = screen.session.customSession.challengeId;
                 void apiClient
                   .getCustomChallenge(cid)
                   .then((res) => setScreen({ kind: 'custom-challenge', view: res.view }))
                   .catch(() => openChallengesHub());
                 return;
+              }
+              if (screen.session.kind === 'solo' && activeBeatChallenge) {
+                setPendingBeatChallenge(activeBeatChallenge);
+                setActiveBeatChallenge(null);
               }
               goBackScreen({ kind: 'home' });
               void refreshInit();
@@ -2193,7 +2632,16 @@ export function App() {
               <ScreenNavBar
                 onBack={() => {
                   if (screen.payload.kind === 'custom-challenge') {
-                    setScreen({ kind: 'custom-challenge', view: screen.payload.data.view });
+                    if (screen.payload.data.isDraftSetup) {
+                      setHubInitialStep('create');
+                      setScreen({ kind: 'my-challenges' });
+                      return;
+                    }
+                    if (screen.payload.data.view) {
+                      setScreen({ kind: 'custom-challenge', view: screen.payload.data.view });
+                      return;
+                    }
+                    openChallengesHub();
                     return;
                   }
                   if (screen.payload.kind === 'cup') {
@@ -2233,6 +2681,7 @@ export function App() {
                 theme={theme}
                 audioProfile={audioProfile}
                 todayPostUrl={init.todayPostUrl}
+                activeBeatChallenge={activeBeatChallenge}
                 postedResultToday={Boolean(init.postedResultToday)}
                 onResultPostedToday={() =>
                   setInit((prev) => (prev ? { ...prev, postedResultToday: true } : prev))
@@ -2241,9 +2690,38 @@ export function App() {
                 onOpenCustomChallenge={(nextView) =>
                   setScreen({ kind: 'custom-challenge', view: nextView })
                 }
+                sessionBestDraftGhost={sessionBestDraftGhost}
+                onConfirmDraftGhost={(ghost) => {
+                  setRecordedDraftGhost(ghost);
+                  setHubInitialStep('create');
+                  setHubRefreshSeq((n) => n + 1);
+                  setScreen({ kind: 'my-challenges' });
+                  showToast({
+                    appearance: 'success',
+                    text: 'Base ghost set! Review & click Create Challenge to publish.',
+                  });
+                }}
+                onConfirmExistingHostGhost={async (challengeId, ghost) => {
+                  const res = await apiClient.confirmCustomHostGhost({ challengeId, ghost });
+                  setCustomQuota(res.view.remainingDailyQuota);
+                  setHubRefreshSeq((n) => n + 1);
+                  showToast({
+                    appearance: 'success',
+                    text: 'Challenge open & ready to share!',
+                  });
+                  setScreen({ kind: 'custom-challenge', view: res.view });
+                }}
+                onBackToDraftForm={() => {
+                  setHubInitialStep('create');
+                  setScreen({ kind: 'my-challenges' });
+                }}
                 onPlayAgain={() => {
                   if (screen.payload.kind === 'solo') {
-                    void launchSoloRace(screen.payload.mode);
+                    if (activeBeatChallenge) {
+                      void launchBeatChallengeRace(activeBeatChallenge);
+                    } else {
+                      void launchSoloRace(screen.payload.mode);
+                    }
                   } else if (screen.payload.kind === 'dojo') {
                     if (lastDojo) {
                       void handleStartBotDojo(
@@ -2260,19 +2738,23 @@ export function App() {
                   } else if (screen.payload.kind === 'twist') {
                     void launchTwistRace();
                   } else if (screen.payload.kind === 'troll') {
-                    void launchTrollRace();
+                    void launchTrollRace(screen.payload.trollSession.chaosVariant?.id);
                   } else if (screen.payload.kind === 'custom-challenge') {
-                    void launchCustomChallengeRun(
-                      screen.payload.customSession.challengeId,
-                      screen.payload.customSession.isHostSetup
-                    );
+                    if (screen.payload.customSession.isDraftSetup && customDraftParams) {
+                      void launchDraftGhostRun(customDraftParams);
+                    } else {
+                      void launchCustomChallengeRun(
+                        screen.payload.customSession.challengeId,
+                        screen.payload.customSession.isHostSetup
+                      );
+                    }
                   } else if (screen.payload.kind === 'friend-ghost') {
                     const payload = screen.payload;
                     void startFriendGhostRace(
                       {
                         code: payload.code,
                         friendName: payload.friendName,
-                        sequenceMode: 'classic',
+                        sequenceMode: payload.sequenceMode ?? 'classic',
                       },
                       payload.mode
                     );
@@ -2307,6 +2789,7 @@ export function App() {
                   if (screen.payload.kind === 'cup') {
                     setHomeTab('cup');
                   }
+                  setActiveBeatChallenge(null);
                   setScreen({ kind: 'home' });
                   void refreshInit();
                 }}
@@ -2525,38 +3008,11 @@ export function App() {
         <Suspense fallback={null}>
           <HowToPlayModal
             open={howToPlayOpen}
-            onClose={() => setHowToPlayOpen(false)}
+            onClose={handleCloseHowToPlay}
             daily={init.daily}
             twist={init.twistStatus.twist}
           />
         </Suspense>
-      )}
-
-      {touchOnlyNotice && !touchNoticeDismissed && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Desktop Keyboard Required"
-          data-testid="touch-only-notice"
-        >
-          <div className="glass-bezel w-full max-w-md">
-            <div className="glass-chamber space-y-4 p-6 text-center">
-              <h2 className="text-lg font-extrabold text-ink">Desktop Browser &amp; Keyboard Required</h2>
-              <p className="text-xs leading-relaxed text-ink-2">
-                AtoZ 1v1 Desktop is designed for physical keyboards and desktop screens. Touch-only devices cannot type accurately enough for competitive timed runs.
-              </p>
-              <button
-                type="button"
-                onClick={() => setTouchNoticeDismissed(true)}
-                className="btn btn-secondary w-full"
-                data-testid="touch-notice-dismiss-btn"
-              >
-                Continue anyway (physical keyboard attached)
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

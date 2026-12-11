@@ -3,24 +3,37 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Check,
+  Copy,
   Crown,
   Flame,
   Image as ImageIcon,
+  Link2,
   RotateCcw,
   Sparkles,
   Swords,
+  Target,
   Trophy,
   X,
 } from 'lucide-react';
 import { showToast } from '../utils/toast';
+import {
+  buildBeatChallengeShareText,
+  extractOffsetsFromKeyLog,
+  type BeatChallengePayload,
+} from '../../shared/beatChallenge';
+import { buildWordleEmojiGrid } from '../../shared/communityChallenge';
 import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../shared/config';
 import { formatChallengeGapSeconds } from '../../shared/customChallenge';
 import { formatPlacementLabel, getTierInfo, isPlaced } from '../../shared/elo';
 import { analyzeKeyLogHeatmap } from '../../shared/ghosts';
+import { ALPHABET } from '../../shared/sequences';
 import { pickRandomRespectTaunt } from '../../shared/taunts';
+import { copyTextToClipboard } from '../engine/shareCard';
 import type {
   AudioProfile,
   CupFinishMatchResponse,
+  CustomChallengeRecordedGhost,
   CustomChallengeView,
   FriendTauntConfig,
   GhostRun,
@@ -28,6 +41,7 @@ import type {
   MatchEmote,
   MatchState,
   PlayerProfile,
+  SequenceMode,
   SoloFinishResponse,
   ThemeMode,
   TrollFinishResponse,
@@ -35,6 +49,7 @@ import type {
   TwistFinishResponse,
   TwistStartResponse,
 } from '../../shared/types';
+import { buildFriendRoomSharePayload } from '../../shared/shareLinks';
 import type {
   CustomChallengeFinishPayload,
   CustomChallengeStartPayload,
@@ -63,6 +78,7 @@ export type SoloResultPayload = {
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
+  leftEarly?: boolean | undefined;
 };
 
 export type MatchResultPayload = {
@@ -84,6 +100,7 @@ export type DojoResultPayload = {
   opponentScore: number;
   bestSplitMs: number;
   avgAccuracyPct: number;
+  leftEarly?: boolean | undefined;
 };
 
 export type CupResultPayload = {
@@ -106,6 +123,7 @@ export type TwistResultPayload = {
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
+  leftEarly?: boolean | undefined;
 };
 
 export type TrollResultPayload = {
@@ -117,25 +135,31 @@ export type TrollResultPayload = {
   sequence?: string[] | undefined;
   keyLog?: KeyLogEntry[] | undefined;
   viewer?: PlayerProfile | null | undefined;
+  leftEarly?: boolean | undefined;
 };
 
 export type CustomChallengeResultPayload = {
   kind: 'custom-challenge';
   data: CustomChallengeFinishPayload;
   customSession: CustomChallengeStartPayload;
+  leftEarly?: boolean | undefined;
 };
 
 export type FriendGhostResultPayload = {
   kind: 'friend-ghost';
   code: string;
   mode: 'race' | 'record';
+  sequenceMode?: SequenceMode | undefined;
   friendName: string;
   friendGhost: GhostRun | null;
   timeMs: number | null;
   won: boolean | null;
   accuracyPct: number;
   completed: boolean;
+  sequence?: string[] | undefined;
+  keyLog?: KeyLogEntry[] | undefined;
   taunts?: FriendTauntConfig | undefined;
+  leftEarly?: boolean | undefined;
 };
 
 export type AnyResultPayload =
@@ -153,10 +177,15 @@ type ResultViewProps = {
   theme: ThemeMode;
   audioProfile: AudioProfile;
   todayPostUrl?: string | null | undefined;
+  activeBeatChallenge?: BeatChallengePayload | null | undefined;
   postedResultToday?: boolean | undefined;
   onResultPostedToday?: (() => void) | undefined;
   onRematchReady?: ((newMatch: MatchState) => void) | undefined;
   onOpenCustomChallenge?: ((view: CustomChallengeView) => void) | undefined;
+  sessionBestDraftGhost?: CustomChallengeRecordedGhost | null | undefined;
+  onConfirmDraftGhost?: ((ghost: CustomChallengeRecordedGhost) => void) | undefined;
+  onConfirmExistingHostGhost?: ((challengeId: string, ghost: CustomChallengeRecordedGhost) => Promise<void> | void) | undefined;
+  onBackToDraftForm?: (() => void) | undefined;
   onPlayAgain: () => void;
   onNextOpponent?: (() => void) | undefined;
   onOpenBoards: () => void;
@@ -226,25 +255,205 @@ function ResultPlayBox({
   );
 }
 
+function ChasingRankBanner({
+  rank,
+  timeMs,
+  rows,
+  onPlayAgain,
+}: {
+  rank: number | null;
+  timeMs: number | null;
+  rows?: ReadonlyArray<{ rank: number; username: string; score: number }> | undefined;
+  onPlayAgain: () => void;
+}) {
+  if (rank === null || timeMs === null) return null;
+  if (rank === 1) {
+    return (
+      <div
+        data-testid="result-chasing-hook"
+        className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-left text-xs font-bold text-amber-800 dark:text-amber-200"
+      >
+        <span className="flex items-center gap-1.5">
+          <Crown className="h-4 w-4 shrink-0 text-amber-500" />
+          <span>#1 on the Global Board! Share your grid to dare a friend.</span>
+        </span>
+      </div>
+    );
+  }
+  const ahead = rows?.find((r) => r.rank === rank - 1);
+  if (!ahead || ahead.score <= 0 || timeMs <= ahead.score) return null;
+  const gapSec = ((timeMs - ahead.score) / 1000).toFixed(2);
+  return (
+    <button
+      type="button"
+      onClick={onPlayAgain}
+      data-testid="result-chasing-hook"
+      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border border-accent/35 bg-accent/10 px-3 py-2 text-left text-xs font-bold text-ink transition hover:border-accent hover:bg-accent/15"
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <Target className="h-4 w-4 shrink-0 text-accent" />
+        <span className="truncate">
+          Only <strong className="font-mono text-accent">{gapSec}s</strong> behind{' '}
+          <strong className="text-ink">
+            #{ahead.rank} {ahead.username}
+          </strong>{' '}
+          — beat them?
+        </span>
+      </span>
+      <span className="shrink-0 font-mono text-[11px] font-extrabold text-accent">Retry →</span>
+    </button>
+  );
+}
+
+function buildResultEmojiPayload(params: {
+  sequence?: readonly string[] | undefined;
+  keyLog?: readonly KeyLogEntry[] | undefined;
+  header: string;
+  statsLine: string;
+}): { rows: [string, string]; shareText: string } | undefined {
+  if (!params.sequence?.length || !params.keyLog?.length) return undefined;
+  const grid = buildWordleEmojiGrid({ sequence: params.sequence, keyLog: params.keyLog });
+  const liveUrl =
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    !/\.opengame\.gg$/i.test(window.location.hostname)
+      ? window.location.origin
+      : 'https://opengame.io/g/j7xcpv5222';
+  return {
+    rows: grid.rows,
+    shareText: `${params.header}\n${params.statsLine}\n${grid.gridString}\n${liveUrl}`,
+  };
+}
+
+function buildBeatPayload(params: {
+  name: string;
+  countryCode?: string | undefined;
+  timeMs: number | null;
+  modeLabel: string;
+  sequence?: readonly string[] | undefined;
+  keyLog?: readonly KeyLogEntry[] | undefined;
+}): BeatChallengePayload | undefined {
+  if (params.timeMs === null || !Number.isFinite(params.timeMs) || params.timeMs < 1000) {
+    return undefined;
+  }
+  const seq = params.sequence && params.sequence.length >= 4 ? [...params.sequence] : [...ALPHABET];
+  return {
+    v: 1,
+    name: params.name || 'Player',
+    countryCode: params.countryCode || 'US',
+    timeMs: Math.round(params.timeMs),
+    modeLabel: params.modeLabel,
+    sequence: seq,
+    offsetsMs: extractOffsetsFromKeyLog(seq, params.keyLog, params.timeMs),
+  };
+}
+
 function ResultShareBox({
   spec,
   onPreviewCard,
   previewLabel = 'Preview Result Card (1080×1350)',
   copyingCard = false,
+  emojiGrid,
+  beatChallenge,
 }: {
   spec: ShareImageCardSpec;
   onPreviewCard?: (() => void) | undefined;
   previewLabel?: string | undefined;
   copyingCard?: boolean | undefined;
+  emojiGrid?: { rows: [string, string]; shareText: string } | undefined;
+  beatChallenge?: BeatChallengePayload | undefined;
 }) {
+  const [copiedEmoji, setCopiedEmoji] = useState(false);
+  const [copiedBeatLink, setCopiedBeatLink] = useState(false);
+
+  const handleCopyEmoji = async () => {
+    if (!emojiGrid) return;
+    try {
+      await navigator.clipboard.writeText(emojiGrid.shareText);
+      setCopiedEmoji(true);
+      showToast('Emoji speed grid copied! Paste in WhatsApp, Discord, or X.');
+      window.setTimeout(() => setCopiedEmoji(false), 2000);
+    } catch {
+      showToast('Could not copy automatically — try Share or Download.');
+    }
+  };
+
+  const handleCopyBeatLink = async () => {
+    if (!beatChallenge) return;
+    const origin =
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      !/\.opengame\.gg$/i.test(window.location.hostname)
+        ? window.location.origin
+        : 'https://opengame.io/g/j7xcpv5222';
+    const text = buildBeatChallengeShareText(origin, beatChallenge);
+    apiClient.trackFunnelEvent('beat_link_created');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedBeatLink(true);
+        showToast('Ghost challenge link copied! Send it to a friend to race your live ghost.');
+        window.setTimeout(() => setCopiedBeatLink(false), 2400);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: 'Beat my time on AtoZ 1v1!', text });
+        setCopiedBeatLink(true);
+        window.setTimeout(() => setCopiedBeatLink(false), 2400);
+        return;
+      }
+      showToast('Could not copy automatically — try again.');
+    } catch {
+      showToast('Could not copy automatically — try again.');
+    }
+  };
+
   return (
     <div
-      className="subtile space-y-2 rounded-2xl p-3 text-left"
+      className="subtile space-y-2.5 rounded-2xl p-3 text-left"
       data-testid="result-share-actions"
     >
       <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-3">
-        SHARE
+        SHARE &amp; CHALLENGE
       </div>
+      {beatChallenge && (
+        <button
+          type="button"
+          onClick={() => void handleCopyBeatLink()}
+          className="btn btn-primary w-full"
+          data-testid="result-beat-link-btn"
+        >
+          {copiedBeatLink ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+          {copiedBeatLink
+            ? 'Ghost Link Copied — Send to a Friend!'
+            : `Challenge Friend to Beat ${formatMs(beatChallenge.timeMs)}`}
+        </button>
+      )}
+      {emojiGrid && (
+        <div
+          className="space-y-2 rounded-xl border border-line bg-white/60 p-2.5 text-center dark:bg-black/25"
+          data-testid="result-emoji-grid-box"
+        >
+          <div className="overflow-x-auto font-mono text-[13px] leading-snug tracking-[0.05em] select-all">
+            <div className="whitespace-nowrap">{emojiGrid.rows[0]}</div>
+            <div className="whitespace-nowrap">{emojiGrid.rows[1]}</div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className="whitespace-nowrap font-mono text-[10px] font-semibold text-ink-3">
+              🟩 Fast · 🟨 Steady · 🟥 Miss
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyEmoji()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-accent/15 px-2.5 py-1 font-mono text-[11px] font-extrabold text-accent transition hover:bg-accent/25"
+              data-testid="result-copy-emoji-btn"
+            >
+              {copiedEmoji ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedEmoji ? 'Copied!' : 'Copy Grid'}
+            </button>
+          </div>
+        </div>
+      )}
       {onPreviewCard && (
         <button
           type="button"
@@ -267,8 +476,13 @@ export function ResultView({
   theme,
   audioProfile,
   todayPostUrl,
+  activeBeatChallenge,
   onRematchReady,
   onOpenCustomChallenge,
+  sessionBestDraftGhost,
+  onConfirmDraftGhost,
+  onConfirmExistingHostGhost,
+  onBackToDraftForm,
   onPlayAgain,
   onNextOpponent,
   onOpenBoards,
@@ -278,6 +492,9 @@ export function ResultView({
   const [copyingCard, setCopyingCard] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [sharePreviewUrl, setSharePreviewUrl] = useState<string | null>(null);
+  const [lockingHostGhost, setLockingHostGhost] = useState(false);
+  const [friendGhostSavedMs, setFriendGhostSavedMs] = useState<number | null>(null);
+  const [savingFriendGhost, setSavingFriendGhost] = useState(false);
 
   useEffect(() => {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
@@ -338,6 +555,13 @@ export function ResultView({
   // Trigger ordered audio sequence: result sting (win/lose/pb) -> wait end + 300ms -> single voice -> lobby music resumes
   useEffect(() => {
     soundEngine.preloadAfterFirstRace();
+
+    if ('leftEarly' in result && result.leftEarly) {
+      soundEngine.setMusicContext('menu', 450);
+      return () => {
+        soundEngine.cancelResultSequence();
+      };
+    }
 
     if (result.kind === 'solo') {
       const { data } = result;
@@ -445,7 +669,7 @@ export function ResultView({
           ? Boolean(result.data.hostReclaimedCrown || result.data.passed)
           : result.data.beatHost;
       const sting = audioProfile === 'mute' ? null : won ? 'win' : 'lose';
-      const taunts = result.customSession.taunts ?? result.data.view.challenge.taunts;
+      const taunts = result.customSession.taunts ?? result.data.view?.challenge.taunts;
       if (result.data.isHostReplay) {
         if (result.data.hostReclaimedCrown) {
           soundEngine.playCrowdCheer(audioProfile);
@@ -814,16 +1038,46 @@ export function ResultView({
                 }`}
               >
                 {data.passed ? <Crown className="h-3.5 w-3.5 text-amber-500" /> : null}
-                {mode === 'solo-daily'
-                  ? data.passed
-                    ? 'Passed Target'
-                    : 'Not Finished'
-                  : data.completed
-                    ? 'Sprint Complete'
-                    : 'Incomplete'}
+                {result.leftEarly
+                  ? 'Left Run Early'
+                  : mode === 'solo-daily'
+                    ? data.passed
+                      ? 'Passed Target'
+                      : 'Not Finished'
+                    : data.completed
+                      ? 'Sprint Complete'
+                      : 'Incomplete'}
               </div>
               <h1 className="text-xl font-extrabold text-ink">{challengeName}</h1>
             </div>
+
+            {activeBeatChallenge && (
+              <div
+                className={`rounded-2xl border p-3.5 text-center ${
+                  data.completed && data.timeMs !== null && data.timeMs < activeBeatChallenge.timeMs
+                    ? 'border-emerald-400/50 bg-emerald-500/12'
+                    : 'border-amber-400/45 bg-amber-500/10'
+                }`}
+                data-testid="beat-challenge-outcome-banner"
+              >
+                <div className="font-mono text-sm font-black tracking-tight text-ink">
+                  {result.leftEarly
+                    ? `⚡ Left challenge vs ${activeBeatChallenge.name} (${formatMs(activeBeatChallenge.timeMs)})`
+                    : data.completed && data.timeMs !== null && data.timeMs < activeBeatChallenge.timeMs
+                      ? `🏆 You beat ${activeBeatChallenge.name} by ${formatMs(activeBeatChallenge.timeMs - data.timeMs)}!`
+                      : data.completed && data.timeMs !== null && data.timeMs === activeBeatChallenge.timeMs
+                        ? `⚡ Dead heat with ${activeBeatChallenge.name}!`
+                        : `⚡ ${activeBeatChallenge.name} won (${formatMs(activeBeatChallenge.timeMs)})`}
+                </div>
+                <div className="mt-1 font-mono text-xs font-bold text-ink-2">
+                  {result.leftEarly
+                    ? `Reached ${data.reachedIndex} / ${data.totalLetters} — tap Play again below for another shot`
+                    : data.timeMs !== null
+                      ? `You: ${formatMs(data.timeMs)} vs ${activeBeatChallenge.name}: ${formatMs(activeBeatChallenge.timeMs)}`
+                      : `Finish A–Z to beat ${activeBeatChallenge.name}'s ${formatMs(activeBeatChallenge.timeMs)}`}
+                </div>
+              </div>
+            )}
 
             <div className="subtile space-y-1.5 rounded-2xl p-4">
               <div className="font-mono text-4xl font-extrabold tracking-tight text-ink">
@@ -923,6 +1177,13 @@ export function ResultView({
               </div>
             )}
 
+            <ChasingRankBanner
+              rank={data.rank}
+              timeMs={data.timeMs}
+              rows={data.updatedBoard?.rows}
+              onPlayAgain={onPlayAgain}
+            />
+
             <ResultPlayBox
               onPlayAgain={onPlayAgain}
               onSecondaryAction={onOpenBoards}
@@ -933,6 +1194,24 @@ export function ResultView({
               spec={soloImageSpec}
               onPreviewCard={() => void handleCopyCard()}
               copyingCard={copyingCard}
+              beatChallenge={
+                data.completed
+                  ? buildBeatPayload({
+                      name: viewer?.username ?? 'Player',
+                      countryCode: viewer?.countryCode,
+                      timeMs: data.timeMs,
+                      modeLabel: challengeName,
+                      sequence: result.sequence,
+                      keyLog: result.keyLog,
+                    })
+                  : undefined
+              }
+              emojiGrid={buildResultEmojiPayload({
+                sequence: result.sequence,
+                keyLog: result.keyLog,
+                header: `AtoZ 1v1 · Day ${result.postNumber} · ${result.challengeName}`,
+                statsLine: `${data.timeMs !== null ? `⏱️ ${formatMs(data.timeMs)}` : 'DNF'} · ${data.accuracyPct}% acc${data.rank !== null ? ` · #${data.rank}` : ''}`,
+              })}
             />
 
             {cardCopyMsg && (
@@ -968,8 +1247,12 @@ export function ResultView({
               }`}
             >
               {result.won && <Crown className="h-3.5 w-3.5 text-amber-500" />}
-              {result.won ? 'Dojo Victory' : 'Dojo Defeat'} · {result.playerScore}–
-              {result.opponentScore}
+              {result.leftEarly
+                ? 'Left Dojo Match Early'
+                : result.won
+                  ? 'Dojo Victory'
+                  : 'Dojo Defeat'}{' '}
+              · {result.playerScore}–{result.opponentScore}
             </div>
             <div className="flex items-center justify-center gap-2">
               <AvatarBadge username={result.botName} isBot size="sm" />
@@ -1217,19 +1500,23 @@ export function ResultView({
                 }`}
                 data-testid="twist-result-headline"
               >
-                {data.deadAtLetter
-                  ? `DEAD at ${data.deadAtLetter}`
-                  : data.completed && data.timeMs !== null
-                    ? formatMs(data.timeMs)
-                    : 'TIME UP'}
+                {result.leftEarly
+                  ? 'LEFT EARLY'
+                  : data.deadAtLetter
+                    ? `DEAD at ${data.deadAtLetter}`
+                    : data.completed && data.timeMs !== null
+                      ? formatMs(data.timeMs)
+                      : 'TIME UP'}
               </div>
 
               <div className="text-xs font-semibold text-ink-2">
-                {data.deadAtLetter
-                  ? `Reached ${data.reachedIndex} / ${data.totalLetters} letters before missing ${data.deadAtLetter}`
-                  : data.completed
-                    ? `${data.accuracyPct}% accuracy · ${formatLimitSeconds(data.limitMs)} limit`
-                    : `${data.reachedIndex} / ${data.totalLetters} letters reached`}
+                {result.leftEarly
+                  ? `Left early at ${data.reachedIndex} / ${data.totalLetters} letters`
+                  : data.deadAtLetter
+                    ? `Reached ${data.reachedIndex} / ${data.totalLetters} letters before missing ${data.deadAtLetter}`
+                    : data.completed
+                      ? `${data.accuracyPct}% accuracy · ${formatLimitSeconds(data.limitMs)} limit`
+                      : `${data.reachedIndex} / ${data.totalLetters} letters reached`}
               </div>
             </div>
 
@@ -1283,6 +1570,17 @@ export function ResultView({
               </div>
             </div>
 
+            <ChasingRankBanner
+              rank={data.rank}
+              timeMs={data.timeMs}
+              rows={
+                !data.beatBoss && data.timeMs !== null && data.bossTargetMs > 0 && data.timeMs > data.bossTargetMs
+                  ? [{ rank: (data.rank ?? 2) - 1, username: result.twistSession.boss.name, score: data.bossTargetMs }]
+                  : undefined
+              }
+              onPlayAgain={onPlayAgain}
+            />
+
             <ResultPlayBox
               onPlayAgain={onPlayAgain}
               onSecondaryAction={onOpenBoards}
@@ -1293,6 +1591,24 @@ export function ResultView({
               spec={twistImageSpec}
               onPreviewCard={() => void handleShareTwistCard()}
               copyingCard={copyingCard}
+              beatChallenge={
+                data.completed
+                  ? buildBeatPayload({
+                      name: activeProfile.username,
+                      countryCode: activeProfile.countryCode,
+                      timeMs: data.timeMs,
+                      modeLabel: result.twistSession.twist.name,
+                      sequence: result.sequence,
+                      keyLog: result.keyLog,
+                    })
+                  : undefined
+              }
+              emojiGrid={buildResultEmojiPayload({
+                sequence: result.sequence,
+                keyLog: result.keyLog,
+                header: `AtoZ 1v1 · Day ${result.postNumber} · ${result.twistSession.twist.name}`,
+                statsLine: `${data.timeMs !== null ? `⏱️ ${formatMs(data.timeMs)}` : 'DNF'} · ${data.accuracyPct}% acc${data.beatBoss ? ' · 👑 Boss Defeated' : ''}`,
+              })}
             />
           </div>
         </div>
@@ -1314,8 +1630,8 @@ export function ResultView({
     const { data, trollSession, dayKey, postNumber, viewer } = result;
     const activeProfile = viewer ?? data.profile;
     const trollImageSpec = {
-      resultKey: `troll:${dayKey}:${data.timeMs ?? data.reachedIndex}:${data.beatGremlin ? 1 : 0}`,
-      badge: '👹 Daily Troll · The Gremlin',
+      resultKey: `troll:${dayKey}:${trollSession.chaosVariant?.id ?? 'classic'}:${data.timeMs ?? data.reachedIndex}:${data.beatGremlin ? 1 : 0}`,
+      badge: `👹 Daily Troll · ${trollSession.chaosVariant?.badge ?? 'The Gremlin'}`,
       headline: data.completed && data.timeMs !== null ? formatMs(data.timeMs) : 'TIME UP',
       subheadline: data.beatGremlin
         ? `Gremlin Slayer · Survived ${trollSession.pranks.length} pranks`
@@ -1357,7 +1673,7 @@ export function ResultView({
           <div className="glass-chamber dot-matrix space-y-4 p-5 text-center sm:p-6">
             <div className="space-y-1">
               <div className="font-mono text-xs font-extrabold uppercase tracking-wider text-lime-600 dark:text-lime-300">
-                👹 Daily Troll · The Gremlin
+                {trollSession.chaosVariant?.badge ?? '👹 Daily Troll'} · The Gremlin
                 {data.isPractice ? ' · Practice' : ''}
               </div>
 
@@ -1367,17 +1683,23 @@ export function ResultView({
                 }`}
                 data-testid="troll-result-headline"
               >
-                {data.completed && data.timeMs !== null ? formatMs(data.timeMs) : 'TIME UP'}
+                {result.leftEarly
+                  ? 'LEFT EARLY'
+                  : data.completed && data.timeMs !== null
+                    ? formatMs(data.timeMs)
+                    : 'TIME UP'}
               </div>
 
               <div className="text-xs font-semibold text-ink-2">
-                {data.completed
-                  ? `${data.accuracyPct}% accuracy${
-                      data.penaltyMs > 0
-                        ? ` · includes +${(data.penaltyMs / 1000).toFixed(1)}s Fake GO penalty`
-                        : ''
-                    }`
-                  : `${data.reachedIndex} / ${data.totalLetters} letters reached`}
+                {result.leftEarly
+                  ? `Left early at ${data.reachedIndex} / ${data.totalLetters} letters`
+                  : data.completed
+                    ? `${data.accuracyPct}% accuracy${
+                        data.penaltyMs > 0
+                          ? ` · includes +${(data.penaltyMs / 1000).toFixed(1)}s Fake GO penalty`
+                          : ''
+                      }`
+                    : `${data.reachedIndex} / ${data.totalLetters} letters reached`}
               </div>
             </div>
 
@@ -1452,6 +1774,17 @@ export function ResultView({
               </div>
             </div>
 
+            <ChasingRankBanner
+              rank={data.rank}
+              timeMs={data.timeMs}
+              rows={
+                !data.beatGremlin && data.timeMs !== null && data.gremlinTargetMs > 0 && data.timeMs > data.gremlinTargetMs
+                  ? [{ rank: (data.rank ?? 2) - 1, username: 'The Gremlin', score: data.gremlinTargetMs }]
+                  : undefined
+              }
+              onPlayAgain={onPlayAgain}
+            />
+
             <ResultPlayBox
               onPlayAgain={onPlayAgain}
               onSecondaryAction={onOpenBoards}
@@ -1462,6 +1795,24 @@ export function ResultView({
               spec={trollImageSpec}
               onPreviewCard={() => void runShareCardAction(trollImageSpec.richCardParams)}
               copyingCard={copyingCard}
+              beatChallenge={
+                data.completed
+                  ? buildBeatPayload({
+                      name: activeProfile.username,
+                      countryCode: activeProfile.countryCode,
+                      timeMs: data.timeMs,
+                      modeLabel: 'Daily Troll',
+                      sequence: result.sequence,
+                      keyLog: result.keyLog,
+                    })
+                  : undefined
+              }
+              emojiGrid={buildResultEmojiPayload({
+                sequence: result.sequence,
+                keyLog: result.keyLog,
+                header: `AtoZ 1v1 · Day ${result.postNumber} · Daily Troll`,
+                statsLine: `${data.timeMs !== null ? `⏱️ ${formatMs(data.timeMs)}` : 'DNF'} · ${data.accuracyPct}% acc${data.beatGremlin ? ' · 😈 Gremlin Beaten' : ''}`,
+              })}
             />
           </div>
         </div>
@@ -1481,7 +1832,8 @@ export function ResultView({
 
   if (result.kind === 'custom-challenge') {
     const { data, customSession } = result;
-    const hostTime = customSession.hostTimeMs ?? data.view.challenge.hostTimeMs;
+    const challengeView = data.view;
+    const hostTime = customSession.hostTimeMs ?? challengeView?.challenge.hostTimeMs ?? null;
     const beatHostFasterMs =
       !data.isHostSetup &&
       !data.isHostReplay &&
@@ -1496,6 +1848,12 @@ export function ResultView({
     const beatHostLine = beatHostFasterLabel
       ? `I beat ${customSession.hostUsername}'s challenge by ${beatHostFasterLabel}`
       : null;
+    const proposedGhost = data.proposedHostGhost;
+    const showBestDraftAlt = Boolean(
+      data.isDraftSetup &&
+        sessionBestDraftGhost &&
+        (!proposedGhost || sessionBestDraftGhost.timeMs < proposedGhost.timeMs)
+    );
 
     const customImageSpec = {
       resultKey: `custom-result:${customSession.challengeId}:${data.timeMs ?? 'dnf'}:${data.beatHost ? 1 : 0}:${data.hostReclaimedCrown ? 1 : 0}`,
@@ -1511,13 +1869,14 @@ export function ResultView({
           : 'TIME UP',
       subheadline: data.isHostSetup
         ? data.passed
-          ? `Host time locked by ${customSession.hostUsername}`
+          ? `Base time preview by ${customSession.hostUsername}`
           : 'Attempt incomplete'
         : data.isHostReplay
           ? data.hostReclaimedCrown
             ? 'Host took the crown back!'
-            : data.view.challenge.hostTimeMs !== null
-              ? `Your best target: ${formatMs(data.view.challenge.hostTimeMs)}`
+            : challengeView?.challenge.hostTimeMs !== null &&
+                challengeView?.challenge.hostTimeMs !== undefined
+              ? `Your best target: ${formatMs(challengeView.challenge.hostTimeMs)}`
               : 'Challenge replay'
           : beatHostLine
             ? beatHostLine
@@ -1541,7 +1900,7 @@ export function ResultView({
         : `AtoZ 1v1 · ${customSession.ruleLabel} Custom Challenge${
             data.completed && data.timeMs !== null ? ` · ${formatMs(data.timeMs)}` : ''
           }`,
-      postUrl: data.view.challenge.postUrl ?? todayPostUrl,
+      postUrl: challengeView?.challenge.postUrl ?? todayPostUrl,
     };
     return (
       <div className="mx-auto flex min-h-dvh w-full max-w-md items-center justify-center p-3 sm:p-5">
@@ -1596,46 +1955,122 @@ export function ResultView({
 
             <div className="space-y-1">
               <div className="font-mono text-xs font-extrabold uppercase tracking-wider text-accent">
-                ⚔️ {customSession.ruleLabel} · Custom Challenge
+                ⚔️ {customSession.ruleLabel} ·{' '}
+                {data.isDraftSetup ? 'Draft Base Time' : 'Custom Challenge'}
               </div>
               <div
                 className={`font-mono text-4xl font-extrabold tracking-tight ${
                   data.passed ? 'text-ink' : 'text-danger'
                 }`}
               >
-                {data.deadAtLetter
-                  ? `DEAD at ${data.deadAtLetter}`
-                  : data.completed && data.timeMs !== null
-                    ? formatMs(data.timeMs)
-                    : 'TIME UP'}
+                {result.leftEarly
+                  ? 'LEFT EARLY'
+                  : data.deadAtLetter
+                    ? `DEAD at ${data.deadAtLetter}`
+                    : data.completed && data.timeMs !== null
+                      ? formatMs(data.timeMs)
+                      : 'TIME UP'}
               </div>
               <div className="text-xs font-semibold text-ink-2">
-                {data.isHostSetup
-                  ? data.passed
-                    ? 'Time locked! Publish & share your challenge below.'
-                    : 'You must complete within the limit to open the challenge.'
-                  : data.isHostReplay
-                    ? data.hostReclaimedCrown
-                      ? `New host best locked at ${data.timeMs !== null ? formatMs(data.timeMs) : '—'}`
-                      : data.view.hostBeatenByUsername && data.view.hostBeatenByTimeMs !== null
-                        ? `Leader to beat: ${data.view.hostBeatenByUsername} (${formatMs(data.view.hostBeatenByTimeMs)})`
-                        : 'Your best host time stays #1.'
-                    : data.beatHost
-                      ? `${formatMs(data.timeMs ?? 0)} vs ${
-                          hostTime !== null ? formatMs(hostTime) : '—'
-                        }${beatHostFasterLabel ? ` · ${beatHostFasterLabel} faster!` : ''}`
-                      : `Target to beat: ${hostTime !== null ? formatMs(hostTime) : '—'}`}
+                {result.leftEarly
+                  ? `Left early at ${data.reachedIndex} / ${data.totalLetters} letters — tap Play again to retry`
+                  : data.isDraftSetup
+                    ? data.passed && data.timeMs !== null
+                      ? `Base time preview (${data.accuracyPct}% acc · 0 quota used yet). Satisfied with this run, or try for faster?`
+                      : `Finish within ${formatLimitSeconds(customSession.limitMs)} to set your base ghost, or go back to Create Challenge.`
+                    : data.isHostSetup
+                      ? data.passed
+                        ? 'Preview run complete — lock this time as your challenge ghost below, or play again to go faster.'
+                        : 'Finish within the time limit to set your challenge ghost.'
+                      : data.isHostReplay
+                        ? data.hostReclaimedCrown
+                          ? `New host best locked at ${data.timeMs !== null ? formatMs(data.timeMs) : '—'}`
+                          : challengeView?.hostBeatenByUsername &&
+                              challengeView.hostBeatenByTimeMs !== null
+                            ? `Leader to beat: ${challengeView.hostBeatenByUsername} (${formatMs(challengeView.hostBeatenByTimeMs)})`
+                            : 'Your best host time stays #1.'
+                        : data.beatHost
+                          ? `${formatMs(data.timeMs ?? 0)} vs ${
+                              hostTime !== null ? formatMs(hostTime) : '—'
+                            }${beatHostFasterLabel ? ` · ${beatHostFasterLabel} faster!` : ''}`
+                          : `Target to beat: ${hostTime !== null ? formatMs(hostTime) : '—'}`}
               </div>
             </div>
 
+            {data.isDraftSetup && (
+              <div className="space-y-2">
+                {data.passed && proposedGhost && onConfirmDraftGhost && (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmDraftGhost(proposedGhost)}
+                    className="btn btn-primary btn-lg w-full"
+                    data-testid="confirm-draft-ghost-btn"
+                  >
+                    <Check className="h-4 w-4" />
+                    Use {formatMs(proposedGhost.timeMs)} as Base Ghost &amp; Continue
+                  </button>
+                )}
+                {showBestDraftAlt && sessionBestDraftGhost && onConfirmDraftGhost && (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmDraftGhost(sessionBestDraftGhost)}
+                    className="btn btn-secondary w-full text-xs"
+                    data-testid="use-best-draft-ghost-btn"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-accent" />
+                    Use Faster Session Best ({formatMs(sessionBestDraftGhost.timeMs)})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!data.isDraftSetup &&
+              data.isHostSetup &&
+              data.passed &&
+              proposedGhost &&
+              onConfirmExistingHostGhost && (
+                <button
+                  type="button"
+                  disabled={lockingHostGhost}
+                  onClick={() => {
+                    setLockingHostGhost(true);
+                    void Promise.resolve(
+                      onConfirmExistingHostGhost(customSession.challengeId, proposedGhost)
+                    ).finally(() => setLockingHostGhost(false));
+                  }}
+                  className="btn btn-primary btn-lg w-full"
+                  data-testid="confirm-existing-host-ghost-btn"
+                >
+                  <Check className="h-4 w-4" />
+                  {lockingHostGhost
+                    ? 'Opening Challenge...'
+                    : `Lock ${formatMs(proposedGhost.timeMs)} Ghost & Open Challenge`}
+                </button>
+              )}
+
             <ResultPlayBox
               onPlayAgain={onPlayAgain}
-              onSecondaryAction={onOpenCustomChallenge ? () => onOpenCustomChallenge(data.view) : undefined}
-              secondaryLabel={data.isHostSetup && data.passed ? 'Open & Share' : 'Standings'}
+              playLabel={
+                data.isHostSetup && data.passed ? 'Play again (faster)' : 'Play again'
+              }
+              onSecondaryAction={
+                data.isDraftSetup
+                  ? onBackToDraftForm
+                  : onOpenCustomChallenge && challengeView
+                    ? () => onOpenCustomChallenge(challengeView)
+                    : undefined
+              }
+              secondaryLabel={
+                data.isDraftSetup
+                  ? 'Back to Form'
+                  : data.isHostSetup && data.passed
+                    ? 'Open Challenge'
+                    : 'Standings'
+              }
               onBackHome={onBackHome}
             />
 
-            <ResultShareBox spec={customImageSpec} />
+            {!data.isDraftSetup && challengeView && <ResultShareBox spec={customImageSpec} />}
           </div>
         </div>
       </div>
@@ -1643,9 +2078,21 @@ export function ResultView({
   }
 
   if (result.kind === 'friend-ghost') {
+    const canConfirmSaveFriendGhost =
+      result.mode === 'record' &&
+      !result.leftEarly &&
+      result.completed &&
+      result.timeMs !== null &&
+      Array.isArray(result.keyLog) &&
+      friendGhostSavedMs === null;
     const friendGhostImageSpec = {
       resultKey: `friend-ghost:${result.code}:${result.mode}:${result.timeMs ?? 'dnf'}`,
-      badge: result.mode === 'record' ? '🤝 Friend Ghost Saved' : `🤝 Ghost 1v1 vs ${result.friendName}`,
+      badge:
+        result.mode === 'record'
+          ? friendGhostSavedMs !== null
+            ? '🤝 Friend Ghost Saved'
+            : '🤝 Friend Ghost Preview'
+          : `🤝 Ghost 1v1 vs ${result.friendName}`,
       headline: result.completed && result.timeMs !== null ? formatMs(result.timeMs) : 'TIME UP',
       subheadline:
         result.mode === 'record'
@@ -1674,29 +2121,114 @@ export function ResultView({
           <div className="glass-chamber dot-matrix space-y-4 p-5 text-center sm:p-6">
             <div className="space-y-1">
               <div className="font-mono text-xs font-extrabold uppercase tracking-wider text-accent">
-                🤝 {result.mode === 'record' ? 'Friend Ghost Saved' : `Ghost 1v1 vs ${result.friendName}`}
+                🤝{' '}
+                {result.mode === 'record'
+                  ? friendGhostSavedMs !== null
+                    ? 'Friend Ghost Saved'
+                    : 'Friend Ghost Preview'
+                  : `Ghost 1v1 vs ${result.friendName}`}
               </div>
               <div className="font-mono text-4xl font-extrabold tracking-tight text-ink">
-                {result.completed && result.timeMs !== null ? formatMs(result.timeMs) : 'TIME UP'}
+                {result.leftEarly
+                  ? 'LEFT EARLY'
+                  : result.completed && result.timeMs !== null
+                    ? formatMs(result.timeMs)
+                    : 'TIME UP'}
               </div>
               <div className="text-xs font-semibold text-ink-2">
-                {result.mode === 'record'
-                  ? result.completed
-                    ? `Saved on Room ${result.code}! Share the room link so ${result.friendName === 'Friend' ? 'your friend' : result.friendName} can race it anytime.`
-                    : 'Finish A–Z within 30s to save your ghost for your friend.'
-                  : result.won
-                    ? `You beat ${result.friendName}'s ghost (${
-                        result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
-                      })!`
-                    : `${result.friendName}'s ghost ran ${
-                        result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
-                      }.`}
+                {result.leftEarly
+                  ? `Left early — tap Play again for another shot${result.friendName && result.friendName !== 'Friend' ? ` vs ${result.friendName}` : ''}.`
+                  : result.mode === 'record'
+                    ? result.completed && result.timeMs !== null
+                      ? friendGhostSavedMs !== null
+                        ? `Saved ${formatMs(friendGhostSavedMs)} on Room ${result.code}! Share the invite link so ${result.friendName === 'Friend' ? 'your friend' : result.friendName} can race it anytime.`
+                        : `Preview run (${result.accuracyPct}% acc) for Room ${result.code} — save this ghost when satisfied, or play again to go faster.`
+                      : 'Finish A–Z within 30s to save your ghost for your friend.'
+                    : result.won
+                      ? `You beat ${result.friendName}'s ghost (${
+                          result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
+                        })!`
+                      : `${result.friendName}'s ghost ran ${
+                          result.friendGhost ? formatMs(result.friendGhost.totalMs) : '—'
+                        }.`}
               </div>
             </div>
 
-            <ResultPlayBox onPlayAgain={onPlayAgain} onBackHome={onBackHome} />
+            {canConfirmSaveFriendGhost && result.timeMs !== null && result.keyLog && (
+              <button
+                type="button"
+                disabled={savingFriendGhost}
+                onClick={() => {
+                  const t = result.timeMs!;
+                  const log = result.keyLog!;
+                  const len = result.sequence?.length ?? 26;
+                  setSavingFriendGhost(true);
+                  void apiClient
+                    .saveRoomGhost({
+                      code: result.code,
+                      timeMs: t,
+                      keyLog: log,
+                      letterCount: len,
+                    })
+                    .then(() => {
+                      setFriendGhostSavedMs(t);
+                      showToast({
+                        appearance: 'success',
+                        text: `Saved ${formatMs(t)} ghost on Room ${result.code}!`,
+                      });
+                    })
+                    .catch((err) => {
+                      showToast(
+                        err instanceof Error ? err.message : 'Unable to save friend ghost.'
+                      );
+                    })
+                    .finally(() => setSavingFriendGhost(false));
+                }}
+                className="btn btn-primary btn-lg w-full"
+                data-testid="save-friend-ghost-btn"
+              >
+                <Check className="h-4 w-4" />
+                {savingFriendGhost
+                  ? 'Saving Ghost...'
+                  : `Save ${formatMs(result.timeMs)} Ghost for Room ${result.code}`}
+              </button>
+            )}
 
-            <ResultShareBox spec={friendGhostImageSpec} />
+            {result.mode === 'record' && friendGhostSavedMs !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  const share = buildFriendRoomSharePayload({
+                    code: result.code,
+                    todayPostUrl,
+                  });
+                  void copyTextToClipboard(share.copyLink);
+                  showToast({
+                    appearance: 'success',
+                    text: `Room ${result.code} invite link copied!`,
+                  });
+                }}
+                className="btn btn-secondary w-full"
+                data-testid="copy-saved-friend-ghost-link"
+              >
+                <Link2 className="h-4 w-4" />
+                Copy Friend Invite Link ({result.code})
+              </button>
+            )}
+
+            <ResultPlayBox
+              onPlayAgain={onPlayAgain}
+              playLabel={
+                result.mode === 'record' && result.completed
+                  ? 'Play again (try faster)'
+                  : 'Play again'
+              }
+              onBackHome={onBackHome}
+            />
+
+            {(result.mode === 'race' || friendGhostSavedMs !== null) && (
+              <ResultShareBox spec={friendGhostImageSpec} />
+            )}
           </div>
         </div>
       </div>
@@ -2132,6 +2664,18 @@ export function ResultView({
             spec={matchImageSpec}
             onPreviewCard={() => void handleCopyMatchCard()}
             copyingCard={copyingCard}
+            beatChallenge={
+              matchRichCardParams.timeMs
+                ? buildBeatPayload({
+                    name: selfPlayer.username,
+                    countryCode: selfPlayer.countryCode,
+                    timeMs: matchRichCardParams.timeMs,
+                    modeLabel: matchRichCardParams.challengeName,
+                    sequence: result.lastRoundSequence,
+                    keyLog: result.lastRoundKeyLog,
+                  })
+                : undefined
+            }
           />
 
           {cardCopyMsg && (
