@@ -86,6 +86,20 @@ let cachedSession: { baseUrl: string; userId: string; token: string; issuedAt: n
   null;
 let sessionPromise: Promise<string> | null = null;
 
+async function parseWorkerJson<T>(res: Response): Promise<T & { error?: string }> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType && !/\b(?:application\/json|[^\s;]+\+json)\b/i.test(contentType)) {
+    throw new RemoteNetworkError('Multiplayer endpoint did not return JSON.');
+  }
+  const text = await res.text().catch(() => '');
+  if (!text) return {} as T & { error?: string };
+  try {
+    return JSON.parse(text) as T & { error?: string };
+  } catch {
+    throw new RemoteNetworkError('Multiplayer endpoint returned invalid JSON.');
+  }
+}
+
 async function mintSessionToken(baseUrl: string, claim: RemotePlayerClaim): Promise<string> {
   if (
     cachedSession &&
@@ -108,7 +122,7 @@ async function mintSessionToken(baseUrl: string, claim: RemotePlayerClaim): Prom
     } catch {
       throw new RemoteNetworkError('Could not connect to multiplayer server.');
     }
-    const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+    const data = await parseWorkerJson<{ token?: string }>(res);
     if (!res.ok || !data.token) {
       throw new RemoteHttpError(data.error ?? 'Failed to start multiplayer session.', res.status);
     }
@@ -170,7 +184,7 @@ async function workerFetch<T>(
     res = await doCall(token);
   }
 
-  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const payload = await parseWorkerJson<T>(res);
   if (!res.ok) {
     throw new RemoteHttpError(
       (payload as { error?: string }).error ?? `Multiplayer error (${res.status})`,
