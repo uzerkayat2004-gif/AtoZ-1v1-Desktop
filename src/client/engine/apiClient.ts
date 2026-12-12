@@ -1,7 +1,14 @@
+import { getUtcDayKey } from '../../shared/calendar';
 import type {
+  CupFinishMatchResponse,
+  CupMatch,
+  CupParticipant,
+  CupStartMatchResponse,
+  CupTournamentView,
   FriendRoom,
   FriendRoomCreateRequest,
   GameSettings,
+  InitPayload,
   KeyLogEntry,
   LivePulseData,
   MatchEmote,
@@ -66,6 +73,17 @@ export class ApiError extends Error {
 let serverClockOffsetMs = 0;
 let activeQueueKind: QueueType = 'ranked';
 let serverReachable = true;
+const activeCupBackend = new Map<string, 'server' | 'local'>();
+let lastStartedRemoteCupSession: { dayKey: string; matchId: string } | null = null;
+
+function isCupFallbackError(err: unknown, rm: RemoteMultiplayerModule | null): boolean {
+  if (!rm) return true;
+  if (err instanceof rm.RemoteNetworkError) return true;
+  if (err instanceof rm.RemoteHttpError && (err.status === 404 || err.status >= 500)) {
+    return true;
+  }
+  return false;
+}
 
 export async function syncServerClock(serverNowMs?: number): Promise<void> {
   if (typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)) {
@@ -100,6 +118,250 @@ function handleMatchSideEffects(match: MatchState, serverNow?: number): void {
  */
 export const apiClient = {
   ...localStore,
+
+  async getInit(postDataChallengeId?: string | null): Promise<InitPayload> {
+    const base = await localStore.getInit(postDataChallengeId);
+    if (!isRemoteMultiplayerConfigured()) return base;
+    try {
+      const rm = await getRemoteMultiplayer();
+      const claim = localStore.getLocalPlayerClaim();
+      const res = await rm.remoteMultiplayer.fetchCupState(base.postDayKey, claim);
+      if (res?.cup) {
+        serverReachable = true;
+        void syncServerClock(res.serverNow);
+        return {
+          ...base,
+          cupSummary: localStore.getCupSummaryFromView(res.cup),
+        };
+      }
+    } catch {
+      // Offline / unconfigured fallback
+    }
+    return base;
+  },
+
+  async getCupState(dayKey?: string): Promise<CupTournamentView> {
+    const dk = dayKey ?? getUtcDayKey();
+    if (isRemoteMultiplayerConfigured()) {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.fetchCupState(dk, claim);
+        serverReachable = true;
+        void syncServerClock(res.serverNow);
+        return res.cup;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.getCupState(dk);
+  },
+
+  async joinCup(dayKey?: string): Promise<CupTournamentView> {
+    const dk = dayKey ?? getUtcDayKey();
+    if (isRemoteMultiplayerConfigured()) {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.joinCup(dk, claim);
+        serverReachable = true;
+        void syncServerClock(res.serverNow);
+        return res.cup;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.joinCup(dk);
+  },
+
+  async startCupMatch(matchId: string, dayKey?: string): Promise<CupStartMatchResponse> {
+    const dk = dayKey ?? getUtcDayKey();
+    const key = `${dk}:${matchId}`;
+    if (isRemoteMultiplayerConfigured()) {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const session = await rm.remoteMultiplayer.startCupMatch(dk, matchId, claim);
+        serverReachable = true;
+        activeCupBackend.set(key, 'server');
+        lastStartedRemoteCupSession = { dayKey: dk, matchId };
+        return session;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    activeCupBackend.set(key, 'local');
+    return localStore.startCupMatch(matchId, dk);
+  },
+
+  async getCupMatchState(
+    matchId: string,
+    dayKey?: string
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    const dk = dayKey ?? getUtcDayKey();
+    const key = `${dk}:${matchId}`;
+    if (isRemoteMultiplayerConfigured() && activeCupBackend.get(key) !== 'local') {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.getCupMatchState(dk, matchId, claim);
+        void syncServerClock(res.serverNow);
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.getCupMatchState(matchId, dk);
+  },
+
+  async readyCupMatch(
+    matchId: string,
+    dayKey?: string
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    const dk = dayKey ?? getUtcDayKey();
+    const key = `${dk}:${matchId}`;
+    if (isRemoteMultiplayerConfigured() && activeCupBackend.get(key) !== 'local') {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.readyCupMatch(dk, matchId, claim);
+        void syncServerClock(res.serverNow);
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.readyCupMatch(matchId, dk);
+  },
+
+  async startCupRound(
+    matchId: string,
+    round: number,
+    dayKey?: string
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    const dk = dayKey ?? getUtcDayKey();
+    const key = `${dk}:${matchId}`;
+    if (isRemoteMultiplayerConfigured() && activeCupBackend.get(key) !== 'local') {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.startCupRound(dk, matchId, round, claim);
+        void syncServerClock(res.serverNow);
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.startCupRound(matchId, round, dk);
+  },
+
+  async finishCupRound(body: {
+    dayKey: string;
+    matchId: string;
+    round: number;
+    keyLog: KeyLogEntry[];
+    falseStarted: boolean;
+    timedOut: boolean;
+    practiceGuideUsed?: boolean;
+  }): Promise<{
+    finished: boolean;
+    session: CupStartMatchResponse;
+    finishResponse?: CupFinishMatchResponse | undefined;
+    serverNow: number;
+  }> {
+    const key = `${body.dayKey}:${body.matchId}`;
+    if (isRemoteMultiplayerConfigured() && activeCupBackend.get(key) !== 'local') {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.finishCupRound(body, claim);
+        void syncServerClock(res.serverNow);
+        if (res.finished && res.finishResponse) {
+          activeCupBackend.delete(key);
+          if (lastStartedRemoteCupSession?.matchId === body.matchId) {
+            lastStartedRemoteCupSession = null;
+          }
+          const bestSplit = (res.session.roundResults ?? [])
+            .map((rr) => rr.playerTimeMs)
+            .filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0)
+            .sort((a, b) => a - b)[0] ?? null;
+          localStore.recordRemoteCupOutcome({
+            dayKey: body.dayKey,
+            matchId: body.matchId,
+            roundLabel: res.finishResponse.match.roundLabel,
+            seriesWon: Boolean(res.finishResponse.seriesWon),
+            isChampion: res.finishResponse.isChampion,
+            opponentName: res.session.opponent.username,
+            bestSplitMs: bestSplit,
+            cup: res.finishResponse.cup,
+          });
+        }
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    const localRes = await localStore.finishCupRound(body);
+    if (localRes.finished) activeCupBackend.delete(key);
+    return localRes;
+  },
+
+  async abandonCupMatch(matchId?: string, dayKey?: string): Promise<{ ok: boolean }> {
+    const dk = dayKey ?? lastStartedRemoteCupSession?.dayKey ?? getUtcDayKey();
+    const targetMatchId = matchId ?? lastStartedRemoteCupSession?.matchId;
+    const key = targetMatchId ? `${dk}:${targetMatchId}` : null;
+    if (
+      isRemoteMultiplayerConfigured() &&
+      (!key || activeCupBackend.get(key) === 'server') &&
+      (targetMatchId || lastStartedRemoteCupSession)
+    ) {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.abandonCupMatch(dk, targetMatchId, claim);
+        if (key) activeCupBackend.delete(key);
+        if (!targetMatchId || lastStartedRemoteCupSession?.matchId === targetMatchId) {
+          lastStartedRemoteCupSession = null;
+        }
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    if (key) activeCupBackend.delete(key);
+    if (!targetMatchId || lastStartedRemoteCupSession?.matchId === targetMatchId) {
+      lastStartedRemoteCupSession = null;
+    }
+    return localStore.abandonCupMatch(targetMatchId);
+  },
+
+  async getCupWatch(
+    matchId: string,
+    dayKey?: string
+  ): Promise<{ ok: true; match: CupMatch; champion: CupParticipant | null; serverNow: number }> {
+    const dk = dayKey ?? getUtcDayKey();
+    if (isRemoteMultiplayerConfigured()) {
+      let rm: RemoteMultiplayerModule | null = null;
+      try {
+        rm = await getRemoteMultiplayer();
+        const claim = localStore.getLocalPlayerClaim();
+        const res = await rm.remoteMultiplayer.getCupWatch(dk, matchId, claim);
+        void syncServerClock(res.serverNow);
+        return res;
+      } catch (err) {
+        if (!isCupFallbackError(err, rm)) throw err;
+      }
+    }
+    return localStore.getCupWatch(matchId, dk);
+  },
 
   isLiveMultiplayerActive,
 

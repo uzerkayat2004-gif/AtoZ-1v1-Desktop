@@ -1,4 +1,9 @@
 import type {
+  CupFinishMatchResponse,
+  CupMatch,
+  CupParticipant,
+  CupStartMatchResponse,
+  CupTournamentView,
   FriendRoom,
   FriendRoomCreateRequest,
   KeyLogEntry,
@@ -135,9 +140,11 @@ async function workerFetch<T>(
 
   const authRequired = opts.authRequired ?? true;
   let token = '';
-  if (authRequired && opts.claim) {
-    token = await mintSessionToken(baseUrl, opts.claim);
-  } else if (authRequired && cachedSession?.baseUrl === baseUrl) {
+  if (opts.claim) {
+    token = authRequired
+      ? await mintSessionToken(baseUrl, opts.claim)
+      : await mintSessionToken(baseUrl, opts.claim).catch(() => '');
+  } else if (cachedSession?.baseUrl === baseUrl) {
     token = cachedSession.token;
   }
 
@@ -579,6 +586,120 @@ export const remoteMultiplayer = {
     return workerFetch<{ match: MatchState; rematchMatch: MatchState; rematchStarted: boolean }>(
       `/api/matches/${encodeURIComponent(matchId)}/rematch`,
       { method: 'POST', body: {}, claim }
+    );
+  },
+
+  async fetchCupState(
+    dayKey: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ cup: CupTournamentView; serverNow: number }> {
+    return workerFetch<{ cup: CupTournamentView; serverNow: number }>(
+      `/api/cup/state?dayKey=${encodeURIComponent(dayKey)}`,
+      { method: 'GET', claim, authRequired: false }
+    );
+  },
+
+  async joinCup(
+    dayKey: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ cup: CupTournamentView; serverNow: number }> {
+    return workerFetch<{ cup: CupTournamentView; serverNow: number }>('/api/cup/join', {
+      method: 'POST',
+      body: { dayKey, player: claim },
+      claim,
+    });
+  },
+
+  async startCupMatch(
+    dayKey: string,
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<CupStartMatchResponse> {
+    return workerFetch<CupStartMatchResponse>('/api/cup/match/start', {
+      method: 'POST',
+      body: { dayKey, matchId },
+      claim,
+    });
+  },
+
+  async getCupMatchState(
+    dayKey: string,
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    return workerFetch<{ session: CupStartMatchResponse; serverNow: number }>(
+      `/api/cup/match/state?dayKey=${encodeURIComponent(dayKey)}&matchId=${encodeURIComponent(matchId)}`,
+      { method: 'GET', claim }
+    );
+  },
+
+  async readyCupMatch(
+    dayKey: string,
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    return workerFetch<{ session: CupStartMatchResponse; serverNow: number }>(
+      '/api/cup/match/ready',
+      { method: 'POST', body: { dayKey, matchId }, claim }
+    );
+  },
+
+  async startCupRound(
+    dayKey: string,
+    matchId: string,
+    round: number,
+    claim: RemotePlayerClaim
+  ): Promise<{ session: CupStartMatchResponse; serverNow: number }> {
+    return workerFetch<{ session: CupStartMatchResponse; serverNow: number }>(
+      '/api/cup/match/start-round',
+      { method: 'POST', body: { dayKey, matchId, round }, claim }
+    );
+  },
+
+  async finishCupRound(
+    body: {
+      dayKey: string;
+      matchId: string;
+      round: number;
+      keyLog: KeyLogEntry[];
+      falseStarted: boolean;
+      timedOut: boolean;
+      practiceGuideUsed?: boolean;
+    },
+    claim: RemotePlayerClaim
+  ): Promise<{
+    finished: boolean;
+    session: CupStartMatchResponse;
+    finishResponse?: CupFinishMatchResponse | undefined;
+    serverNow: number;
+  }> {
+    return workerFetch('/api/cup/match/finish-round', {
+      method: 'POST',
+      body,
+      claim,
+    });
+  },
+
+  async abandonCupMatch(
+    dayKey: string,
+    matchId: string | undefined,
+    claim: RemotePlayerClaim
+  ): Promise<{ ok: boolean }> {
+    return workerFetch<{ ok: boolean }>('/api/cup/match/abandon', {
+      method: 'POST',
+      body: { dayKey, ...(matchId ? { matchId } : {}) },
+      claim,
+    });
+  },
+
+  async getCupWatch(
+    dayKey: string,
+    matchId: string,
+    claim: RemotePlayerClaim
+  ): Promise<{ ok: true; match: CupMatch; champion: CupParticipant | null; serverNow: number }> {
+    return workerFetch(
+      `/api/cup/watch?dayKey=${encodeURIComponent(dayKey)}&matchId=${encodeURIComponent(matchId)}`,
+      { method: 'GET', claim }
     );
   },
 };
