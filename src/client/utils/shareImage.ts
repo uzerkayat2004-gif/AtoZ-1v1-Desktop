@@ -41,7 +41,26 @@ export type ShareActionOutcome = {
   hostedUrl?: string | undefined;
 };
 
+const MAX_IMAGE_CACHE_ENTRIES = 24;
 const imageCache = new Map<string, CachedShareImage>();
+
+function setCachedShareImage(key: string, value: CachedShareImage): void {
+  if (imageCache.size >= MAX_IMAGE_CACHE_ENTRIES) {
+    const oldestKey = imageCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = imageCache.get(oldestKey);
+      if (oldest?.objectUrl) {
+        try {
+          URL.revokeObjectURL(oldest.objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+      imageCache.delete(oldestKey);
+    }
+  }
+  imageCache.set(key, value);
+}
 
 export type CapabilityProbeEnv = {
   innerWidth?: number | undefined;
@@ -234,13 +253,13 @@ export async function getOrGenerateShareCardImage(
     const dataUrl = await blobToDataUrl(blob);
     const objectUrl = URL.createObjectURL(blob);
     const cached: CachedShareImage = { blob, objectUrl, dataUrl, filename };
-    imageCache.set(spec.resultKey, cached);
+    setCachedShareImage(spec.resultKey, cached);
     return cached;
   }
 
   const W = 1080;
   const H = 1350;
-  const accent = spec.accentHex ?? '#FF4500';
+  const accent = spec.accentHex ?? '#5B4CFF';
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -375,7 +394,10 @@ export async function getOrGenerateShareCardImage(
   }
 
   const linkLabel =
-    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') || 'AtoZ 1v1 on OpenGame';
+    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') ||
+    (typeof window !== 'undefined' && window.location.host
+      ? window.location.host
+      : 'atoz-1v1.streamlaughs.workers.dev');
   ctx.fillStyle = '#94A3B8';
   ctx.font = '600 24px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillText(linkLabel.slice(0, 62), 100, footerY + 60);

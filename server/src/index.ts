@@ -1,4 +1,4 @@
-import { getUtcDayKey } from '../../src/shared/calendar';
+import { getUtcDayKey, isValidDayKey } from '../../src/shared/calendar';
 import { APP_VERSION, FRIEND_ROOM_CONFIG } from '../../src/shared/config';
 import {
   generateChallengeJoinCode,
@@ -13,12 +13,17 @@ import { MatchmakerDO } from './MatchmakerDO';
 import { RoomDO } from './RoomDO';
 import { playerClaimToParticipant } from './matchHelpers';
 import {
+  MAX_HTTP_BODY_BYTES,
   buildCorsHeaders,
+  checkIsolateRateLimit,
   extractBearerToken,
+  getClientIp,
   isOriginPermitted,
   issuePlayerToken,
   jsonResponse,
   readBoundedJson,
+  readBoundedText,
+  safeDecodeURIComponent,
   sanitizePlayerClaim,
   verifyPlayerToken,
 } from './security';
@@ -26,15 +31,29 @@ import type { Env, RoomInitPayload } from './types';
 
 export { CupDO, MatchDO, MatchmakerDO, RoomDO };
 
-function sanitizeDayKey(raw: string | null | undefined): string {
-  const clean = typeof raw === 'string' ? raw.trim() : '';
-  return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : getUtcDayKey();
-}
-
 function getPreviousDayKey(dayKey: string): string {
   const [y, m, d] = dayKey.split('-').map(Number);
-  if (!y || !m || !d) return getUtcDayKey(Date.now() - 86_400_000);
+  if (!y || !m || !d) return getUtcDayKey(Date.now() - 86_400_000, null);
   return new Date(Date.UTC(y, m - 1, d) - 86_400_000).toISOString().slice(0, 10);
+}
+
+function sanitizeDayKey(raw: string | null | undefined): string {
+  const today = getUtcDayKey(Date.now(), null);
+  const yesterday = getPreviousDayKey(today);
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (isValidDayKey(clean) && (clean === today || clean === yesterday)) return clean;
+  return today;
+}
+
+function rateLimitResponse(retryAfterSec: number, request: Request, env: Env): Response {
+  const res = jsonResponse(
+    { error: 'Too many requests. Please slow down and try again.' },
+    429,
+    request,
+    env
+  );
+  res.headers.set('Retry-After', String(retryAfterSec));
+  return res;
 }
 
 function sanitizeRoomCode(raw: string): string | null {
@@ -63,14 +82,24 @@ async function forwardJson(
 async function requireAuthUser(request: Request, env: Env): Promise<string | null> {
   const token = extractBearerToken(request);
   if (!token) return null;
-  const claims = await verifyPlayerToken(token, env);
+  const claims = await verifyPlayerToken(token, env, request.url);
   return claims?.userId ?? null;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await handleRequest(request, env);
+    } catch {
+      return jsonResponse({ error: 'Internal server error.' }, 500, request, env);
+    }
+  },
+};
+
+async function handleRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const isWs = request.headers.get('Upgrade') === 'websocket';
+    const clientIp = getClientIp(request);
 
     if (!isOriginPermitted(request, env, isWs)) {
       return jsonResponse({ error: 'Origin not allowed.' }, 403, request, env);
@@ -99,11 +128,13 @@ export default {
 
     // Session token minting (no accounts/passwords; binds caller's client userId via HMAC)
     if (url.pathname === '/api/session' && request.method === 'POST') {
+      const rl = checkIsolateRateLimit(`session:${clientIp}`, 20, 60_000);
+      if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec, request, env);
       const parsed = await readBoundedJson<{ player?: unknown }>(request, 4096);
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, request, env);
       const claim = sanitizePlayerClaim(parsed.data.player ?? parsed.data);
       if (!claim) return jsonResponse({ error: 'Invalid player claim.' }, 400, request, env);
-      const token = await issuePlayerToken(claim.userId, env);
+      const token = await issuePlayerToken(claim.userId, env, request.url);
       return jsonResponse({ token, userId: claim.userId, serverNow: Date.now() }, 200, request, env);
     }
 
@@ -221,7 +252,8 @@ export default {
     // Room sub-routes: /api/rooms/:code(/join|/leave|/ws)
     const roomMatch = /^\/api\/rooms\/([^/]+)(\/join|\/leave|\/ws)?$/.exec(url.pathname);
     if (roomMatch) {
-      const code = sanitizeRoomCode(decodeURIComponent(roomMatch[1]!));
+      const decodedCode = safeDecodeURIComponent(roomMatch[1]!);
+      const code = decodedCode ? sanitizeRoomCode(decodedCode) : null;
       if (!code) return jsonResponse({ error: 'Invalid room code.' }, 400, request, env);
       const sub = roomMatch[2] ?? '';
       const stub = env.ROOM.get(env.ROOM.idFromName(code));
@@ -234,7 +266,9 @@ export default {
       if (!userId) return jsonResponse({ error: 'Bearer token required.' }, 401, request, env);
 
       if (!sub && request.method === 'GET') {
-        const doRes = await stub.fetch('http://do/status');
+        const doRes = await stub.fetch('http://do/status', {
+          headers: { 'X-Verified-User': userId },
+        });
         return forwardJson(doRes, request, env);
       }
 
@@ -265,7 +299,8 @@ export default {
     // Match sub-routes: /api/matches/:matchId(/*)
     const matchRoute = /^\/api\/matches\/([^/]+)(\/[a-z-]+)?$/.exec(url.pathname);
     if (matchRoute) {
-      const matchId = sanitizeMatchId(decodeURIComponent(matchRoute[1]!));
+      const decodedMatch = safeDecodeURIComponent(matchRoute[1]!);
+      const matchId = decodedMatch ? sanitizeMatchId(decodedMatch) : null;
       if (!matchId) return jsonResponse({ error: 'Invalid match ID.' }, 400, request, env);
       const action = matchRoute[2] ?? '';
       const stub = env.MATCH.get(env.MATCH.idFromName(matchId));
@@ -295,14 +330,15 @@ export default {
         '/rematch',
       ]);
       if (allowedActions.has(action) && request.method === 'POST') {
-        const bodyText = await request.text();
+        const bodyRes = await readBoundedText(request, MAX_HTTP_BODY_BYTES);
+        if (!bodyRes.ok) return jsonResponse({ error: bodyRes.error }, bodyRes.status, request, env);
         const doRes = await stub.fetch(`http://do${action}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-Verified-User': userId,
           },
-          body: bodyText || '{}',
+          body: bodyRes.text || '{}',
         });
         return forwardJson(doRes, request, env);
       }
@@ -311,7 +347,7 @@ export default {
     // Daily Cup routes (/api/cup/*) backed by SQLite Durable Object per dayKey
     if (url.pathname.startsWith('/api/cup/')) {
       const authToken = extractBearerToken(request);
-      const claims = authToken ? await verifyPlayerToken(authToken, env) : null;
+      const claims = authToken ? await verifyPlayerToken(authToken, env, request.url) : null;
       const verifiedUserId = claims?.userId ?? null;
 
       const attachYesterdayChamp = async (
@@ -459,5 +495,4 @@ export default {
     }
 
     return jsonResponse({ error: 'Route not found.' }, 404, request, env);
-  },
-};
+}

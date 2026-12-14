@@ -1222,7 +1222,7 @@ export function ResultView({
               {data.unverified && (
                 <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Sub-2.6s pace flagged as unverified for mod review
+                  Sub-2.6s pace flagged as unverified for anti-cheat review
                 </div>
               )}
             </div>

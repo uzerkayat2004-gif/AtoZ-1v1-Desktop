@@ -2,6 +2,7 @@ import './index.css';
 
 import { Suspense, StrictMode, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   Loader2,
   MessageSquareQuote,
@@ -720,9 +721,6 @@ export function App() {
         setHostMuted(muted);
       },
     });
-    const unsubGuards = installDesktopFrameGuards(() => {
-      // Blur/visibility change hook keeps desktop keyboard focus clean
-    });
     const onVisibility = () => {
       const hidden = typeof document !== 'undefined' && document.hidden;
       setHostPaused(hidden);
@@ -735,9 +733,18 @@ export function App() {
     return () => {
       unsubOg();
       document.removeEventListener('visibilitychange', onVisibility);
-      unsubGuards();
     };
   }, []);
+
+  useEffect(() => {
+    if (screen.kind !== 'arena') return;
+    const unsubGuards = installDesktopFrameGuards(() => {
+      // Blur/visibility change hook keeps desktop keyboard focus clean during races
+    });
+    return () => {
+      unsubGuards();
+    };
+  }, [screen.kind]);
 
   useEffect(() => {
     soundEngine.configureMix({
@@ -3038,6 +3045,8 @@ export function App() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>
 );
