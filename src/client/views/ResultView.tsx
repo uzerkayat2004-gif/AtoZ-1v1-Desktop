@@ -28,6 +28,7 @@ import { LIVE_MATCH_CONFIG, MATCH_EMOTES } from '../../shared/config';
 import { formatChallengeGapSeconds } from '../../shared/customChallenge';
 import { formatPlacementLabel, getTierInfo, isPlaced } from '../../shared/elo';
 import { analyzeKeyLogHeatmap } from '../../shared/ghosts';
+import { computeDuelSeriesLeaderboardScore } from '../../shared/scoring';
 import { ALPHABET } from '../../shared/sequences';
 import { pickRandomRespectTaunt } from '../../shared/taunts';
 import { copyTextToClipboard } from '../engine/shareCard';
@@ -1121,7 +1122,9 @@ export function ResultView({
                   : isCountdownBlitz
                     ? data.passed
                       ? '10s Blitz Complete'
-                      : 'No Letters Typed'
+                      : !data.accepted && data.reachedIndex > 0
+                        ? 'Run Not Verified'
+                        : 'No Letters Typed'
                     : mode === 'solo-daily'
                       ? data.passed
                         ? 'Passed Target'
@@ -1222,7 +1225,9 @@ export function ResultView({
               {data.unverified && (
                 <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Sub-2.6s pace flagged as unverified for anti-cheat review
+                  {!data.accepted && data.reason
+                    ? data.reason
+                    : 'Sub-2.6s pace flagged as unverified for anti-cheat review'}
                 </div>
               )}
             </div>
@@ -2461,11 +2466,30 @@ export function ResultView({
   const oppRematched = Boolean(match.rematchVotes?.[oppPlayer.userId]);
   const selfRematched = rematchRequested || Boolean(match.rematchVotes?.[selfPlayer.userId]);
 
+  const dailySeriesScore =
+    match.mode === 'duel-daily'
+      ? computeDuelSeriesLeaderboardScore({
+          roundHistory: match.roundHistory,
+          userId: selfPlayer.userId,
+          seriesFormat: match.seriesFormat,
+          winnerUserId: match.winnerUserId,
+        })
+      : null;
+  const showCombinedSeriesTime = Boolean(
+    dailySeriesScore &&
+      dailySeriesScore.combinedTimeMs !== null &&
+      dailySeriesScore.neededWins > 1
+  );
+
   const buildMatchRichCardParams = (): ShareCardParams => {
     const bestSelfMs = match.roundHistory
       .map((r) => r.players[selfPlayer.userId]?.validTimeMs)
       .filter((v): v is number => typeof v === 'number')
       .sort((a, b) => a - b)[0];
+    const headlineTimeMs =
+      showCombinedSeriesTime && dailySeriesScore && dailySeriesScore.combinedTimeMs !== null
+        ? dailySeriesScore.combinedTimeMs
+        : (bestSelfMs ?? dailyMeta?.officialTimeMs ?? null);
 
     const avgMap: Record<string, number> = {};
     if (matchAnalysis) {
@@ -2485,7 +2509,7 @@ export function ResultView({
           : match.mode === 'friend'
             ? 'Friend Duel'
             : 'Daily 1v1',
-      timeMs: bestSelfMs ?? dailyMeta?.officialTimeMs ?? null,
+      timeMs: headlineTimeMs,
       rankToday: dailyMeta?.rank,
       totalPlayers: dailyMeta?.totalPlayers,
       won,
@@ -2515,12 +2539,24 @@ export function ResultView({
     badge: matchRichCardParams.challengeName,
     headline: won ? `VICTORY ${selfScore}–${oppScore}` : `FINAL ${selfScore}–${oppScore}`,
     subheadline: `vs ${oppPlayer.username}${
-      matchRichCardParams.timeMs ? ` · Best ${formatMs(matchRichCardParams.timeMs)}` : ''
+      matchRichCardParams.timeMs
+        ? showCombinedSeriesTime && dailySeriesScore
+          ? ` · Combined (${dailySeriesScore.neededWins}R) ${formatMs(matchRichCardParams.timeMs)}`
+          : ` · Best ${formatMs(matchRichCardParams.timeMs)}`
+        : ''
     }`,
     stats: [
       { label: 'Score', value: `${selfScore}–${oppScore}` },
       ...(matchRichCardParams.timeMs
-        ? [{ label: 'Best Split', value: formatMs(matchRichCardParams.timeMs) }]
+        ? [
+            {
+              label:
+                showCombinedSeriesTime && dailySeriesScore
+                  ? `Combined (${dailySeriesScore.neededWins}R)`
+                  : 'Best Split',
+              value: formatMs(matchRichCardParams.timeMs),
+            },
+          ]
         : []),
       ...(match.mode === 'ranked' && eloChange
         ? [{ label: 'Elo', value: `${eloChange.after} (${eloChange.delta >= 0 ? '+' : ''}${eloChange.delta})` }]
@@ -2632,6 +2668,17 @@ export function ResultView({
                 {match.seriesFormat === 1 ? '1 round' : `Bo${match.seriesFormat}`}
               </span>
             </div>
+
+            {showCombinedSeriesTime && dailySeriesScore && dailySeriesScore.combinedTimeMs !== null && (
+              <div
+                className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-win/35 bg-win/12 px-3 py-1 font-mono text-xs font-extrabold text-win"
+                data-testid="duel-combined-board-time"
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                Leaderboard Time ({dailySeriesScore.neededWins} Won Rounds):{' '}
+                {formatMs(dailySeriesScore.combinedTimeMs)}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-center gap-3">
               <div className="relative">
