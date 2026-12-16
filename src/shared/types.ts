@@ -23,32 +23,32 @@ export type ChallengeMode =
 export type SoloDailyKind =
   | 'beat-the-clock'
   | 'classic-sprint'
+  | 'first-half-sprint'
+  | 'second-half-sprint'
   | 'reverse'
   | 'every-other'
+  | 'consonant-cruise'
   | 'double-vowels'
-  | 'no-mistakes'
-  | 'blind-after-5'
   | 'random-letters'
   | 'speed-ladder'
-  | 'triple-run'
+  | 'double-run'
+  | 'half-reverse'
   | 'alphabet-sandwich'
   | 'skip-two'
-  | 'capitals-only'
   | 'typo-tax'
-  | 'memory-flash'
   | 'countdown-sprint';
 
 export type DuelDailyKind =
-  | 'random-letters'
-  | 'mirror-duel'
-  | 'sudden-death'
-  | 'handicap'
-  | 'relay'
-  | 'first-to-3'
   | 'tug-of-war'
+  | 'handicap'
+  | 'first-to-3'
   | 'steal'
   | 'pressure'
-  | 'bo7-mixed'
+  | 'half-blitz'
+  | 'random-letters'
+  | 'relay'
+  | 'every-other'
+  | 'double-vowels'
   | 'double-atoz'
   | 'reverse'
   | 'win-streak';
@@ -106,6 +106,7 @@ export type GameSettings = {
   audioOffsetMs: number;
   practiceKeyGuide?: boolean | undefined;
   hapticsEnabled?: boolean | undefined;
+  showFeedbackBot?: boolean | undefined;
   keyboardSkin?: KeyboardSkinId | undefined;
   keyboardCapShape?: KeyboardCapShape | undefined;
   keyboardFinish?: KeyboardFinish | undefined;
@@ -672,16 +673,16 @@ export type CupFinishMatchResponse = {
 };
 
 export type TwistId =
+  | 'first-half'
   | 'reverse'
   | 'skip'
-  | 'sudden-death'
+  | 'skip-two'
   | 'vowel-free'
-  | 'blackout'
-  | 'mirror'
   | 'double-vowels'
-  | 'blind-5'
   | 'shuffled-sprint'
-  | 'half-reverse';
+  | 'half-reverse'
+  | 'alphabet-sandwich'
+  | 'mirror';
 
 export type TwistSpec = {
   id: TwistId;
@@ -800,11 +801,11 @@ export type TrollPrankKind =
 
 export type TrollChaosVariantId =
   | 'gremlin-classic'
-  | 'abcd-soup'
-  | 'musical-chairs'
+  | 'moonwalk-reverse'
   | 'brainrot-caps'
-  | 'upside-down-floor'
-  | 'moonwalk-reverse';
+  | 'gremlin-remix'
+  | 'abcd-soup'
+  | 'row-flip-board';
 
 export type TrollChaosVariantSpec = {
   id: TrollChaosVariantId;
@@ -931,12 +932,12 @@ export type TrollFinishResponse = {
 
 export type CustomChallengeRuleId =
   | 'classic'
+  | 'first-half'
   | 'reverse'
   | 'skip'
   | 'vowel-free'
-  | 'blackout'
-  | 'mirror'
-  | 'sudden-death';
+  | 'double-vowels'
+  | 'mirror';
 
 export type CustomChallengeMode = 'ghost' | 'live';
 export type CustomChallengeDurationUnit = 'minutes' | 'hours' | 'days';
@@ -1196,6 +1197,10 @@ export type InitPayload = {
 export type RaceStartRequest = {
   mode: 'solo-daily' | 'sprint';
   dayKey?: string | undefined;
+  customSequence?: string[] | undefined;
+  isBeatChallenge?: boolean | undefined;
+  challengeName?: string | undefined;
+  ghosts?: GhostRun[] | undefined;
 };
 
 export type RaceStartResponse = {
