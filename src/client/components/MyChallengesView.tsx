@@ -32,6 +32,7 @@ import type {
   MyChallengeSummary,
 } from '../../shared/types';
 import { apiClient } from '../engine/apiClient';
+import { buildOpenGameInviteLink } from '../engine/opengameBridge';
 import { copyTextToClipboard } from '../engine/shareCard';
 import { formatMs } from '../engine/typingEngine';
 import {
@@ -92,7 +93,7 @@ function buildItemSharePayload(
     hostUsername: item.hostUsername,
     hostTimeMs: item.hostTimeMs,
     timeLeftLabel: item.timeLeftLabel,
-    postUrl: item.postUrl,
+    postUrl: item.postUrl || (item.joinCode ? buildOpenGameInviteLink(item.joinCode) : null),
     joinCode: item.joinCode,
     mainPostUrl: todayPostUrl,
   });

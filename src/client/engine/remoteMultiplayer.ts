@@ -4,13 +4,18 @@ import type {
   CupParticipant,
   CupStartMatchResponse,
   CupTournamentView,
+  CustomChallenge,
+  CustomChallengeEntry,
+  CustomChallengeParticipant,
   FriendRoom,
   FriendRoomCreateRequest,
+  GhostRun,
   KeyLogEntry,
   MatchEmote,
   MatchState,
   QueueStatusResponse,
   QueueType,
+  RaceInputMode,
 } from '../../shared/types';
 import { normalizeChallengeJoinCode } from '../../shared/shareLinks';
 
@@ -33,12 +38,19 @@ export type MatchSubscriptionHandlers = {
   onRematch?: ((rematchMatch: MatchState, parentMatch: MatchState, serverNow: number) => void) | undefined;
 };
 
-const RAW_ENV_URL =
-  typeof import.meta !== 'undefined' &&
-  typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MULTIPLAYER_URL ===
-    'string'
-    ? (import.meta as { env?: Record<string, string | undefined> }).env!.VITE_MULTIPLAYER_URL!
+function getRawMultiplayerUrl(): string {
+  const fromMeta =
+    typeof import.meta !== 'undefined' &&
+    typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MULTIPLAYER_URL ===
+      'string'
+      ? (import.meta as { env?: Record<string, string | undefined> }).env!.VITE_MULTIPLAYER_URL!
+      : '';
+  if (fromMeta) return fromMeta;
+  const gProc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return typeof gProc?.env?.VITE_MULTIPLAYER_URL === 'string'
+    ? gProc.env.VITE_MULTIPLAYER_URL
     : '';
+}
 
 export function normalizeMultiplayerBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -50,7 +62,7 @@ export function normalizeMultiplayerBaseUrl(raw: string): string {
 }
 
 export function getMultiplayerServerUrl(): string {
-  return normalizeMultiplayerBaseUrl(RAW_ENV_URL);
+  return normalizeMultiplayerBaseUrl(getRawMultiplayerUrl());
 }
 
 export function isRemoteMultiplayerConfigured(): boolean {
@@ -714,6 +726,67 @@ export const remoteMultiplayer = {
     return workerFetch(
       `/api/cup/watch?dayKey=${encodeURIComponent(dayKey)}&matchId=${encodeURIComponent(matchId)}`,
       { method: 'GET', claim }
+    );
+  },
+
+  async saveCustomChallenge(
+    challenge: CustomChallenge,
+    claim: RemotePlayerClaim
+  ): Promise<{ challenge: CustomChallenge }> {
+    return workerFetch<{ challenge: CustomChallenge }>('/api/challenges', {
+      method: 'POST',
+      body: { challenge },
+      claim,
+    });
+  },
+
+  async fetchCustomChallenge(
+    idOrCode: string,
+    claim?: RemotePlayerClaim
+  ): Promise<{ challenge: CustomChallenge }> {
+    const clean = idOrCode.trim();
+    return workerFetch<{ challenge: CustomChallenge }>(
+      `/api/challenges/${encodeURIComponent(clean)}`,
+      { method: 'GET', ...(claim ? { claim } : {}) }
+    );
+  },
+
+  async fetchMyCustomChallenges(
+    claim: RemotePlayerClaim
+  ): Promise<{ challenges: CustomChallenge[] }> {
+    return workerFetch<{ challenges: CustomChallenge[] }>('/api/challenges/mine', {
+      method: 'GET',
+      claim,
+    });
+  },
+
+  async syncCustomChallengeAttempt(
+    idOrCode: string,
+    body: {
+      entry?: CustomChallengeEntry | undefined;
+      participant?: CustomChallengeParticipant | undefined;
+      keyLog?: KeyLogEntry[] | undefined;
+      inputMode?: RaceInputMode | undefined;
+      falseStarted?: boolean | undefined;
+    },
+    claim: RemotePlayerClaim
+  ): Promise<{ challenge: CustomChallenge }> {
+    const clean = idOrCode.trim();
+    return workerFetch<{ challenge: CustomChallenge }>(
+      `/api/challenges/${encodeURIComponent(clean)}/attempt`,
+      { method: 'POST', body, claim }
+    );
+  },
+
+  async saveRoomGhost(
+    code: string,
+    body: { timeMs: number; offsetsMs: number[]; username?: string | undefined },
+    claim: RemotePlayerClaim
+  ): Promise<{ ok: true; room: FriendRoom; ghost: GhostRun }> {
+    const clean = normalizeChallengeJoinCode(code);
+    return workerFetch<{ ok: true; room: FriendRoom; ghost: GhostRun }>(
+      `/api/rooms/${encodeURIComponent(clean)}/ghost`,
+      { method: 'POST', body, claim }
     );
   },
 };

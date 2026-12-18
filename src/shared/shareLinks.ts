@@ -1,3 +1,4 @@
+import { FRIEND_ROOM_CONFIG } from './config';
 import { formatMs } from './formatTime';
 
 export const CHALLENGE_JOIN_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -19,6 +20,54 @@ export function normalizeChallengeJoinCode(raw: string | null | undefined): stri
 export function isValidChallengeJoinCode(raw: string | null | undefined): boolean {
   const clean = normalizeChallengeJoinCode(raw);
   return clean.length === CHALLENGE_JOIN_CODE_LENGTH && /^[A-Z0-9]{6}$/.test(clean);
+}
+
+/**
+ * Separates 5-char Friend Room codes from 6-char Custom Challenge join codes
+ * carried over a single `?join=` / `og.invite.code` channel.
+ */
+export function classifyJoinOrRoomToken(raw: string | null | undefined): {
+  roomCode?: string | undefined;
+  challengeCode?: string | undefined;
+} {
+  if (!raw) return {};
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleaned.length === FRIEND_ROOM_CONFIG.codeLength) {
+    return { roomCode: cleaned };
+  }
+  if (cleaned.length === CHALLENGE_JOIN_CODE_LENGTH && isValidChallengeJoinCode(cleaned)) {
+    return { challengeCode: normalizeChallengeJoinCode(cleaned) };
+  }
+  return {};
+}
+
+/**
+ * Parses URL query tokens safely for OpenGame builds without treating
+ * platform query metadata (e.g., `?c=6e3fb6`) as a challenge id.
+ */
+export function parseOpenGameQueryTokens(search: string | null | undefined): {
+  roomCode?: string | undefined;
+  challengeId?: string | undefined;
+  beatToken?: string | undefined;
+} {
+  let roomCode: string | undefined;
+  let challengeId: string | undefined;
+  let beatToken: string | undefined;
+  try {
+    if (search) {
+      const sp = new URLSearchParams(search);
+      const classified = classifyJoinOrRoomToken(sp.get('join') ?? sp.get('room'));
+      if (classified.roomCode) roomCode = classified.roomCode;
+      if (classified.challengeCode) challengeId = classified.challengeCode;
+      const qChal = sp.get('challenge')?.trim();
+      if (qChal) challengeId = qChal;
+      const qBeat = sp.get('beat');
+      if (qBeat) beatToken = qBeat;
+    }
+  } catch {
+    // ignore malformed query strings
+  }
+  return { roomCode, challengeId, beatToken };
 }
 
 export function generateChallengeJoinCode(seed?: string): string {

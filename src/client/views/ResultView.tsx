@@ -63,6 +63,7 @@ import type { ShareImageCardSpec } from '../utils/shareImage';
 import { ShareCardModal } from '../components/ShareCardModal';
 import { TierBadge } from '../components/TierBadge';
 import { apiClient, getServerNowMs } from '../engine/apiClient';
+import { buildOpenGameInviteLink } from '../engine/opengameBridge';
 import {
   copyShareCardOrText,
   renderShareCardBlob,
@@ -2413,6 +2414,7 @@ export function ResultView({
                 onClick={() => {
                   const share = buildFriendRoomSharePayload({
                     code: result.code,
+                    inviteUrl: buildOpenGameInviteLink(result.code),
                     todayPostUrl,
                   });
                   void copyTextToClipboard(share.copyLink);

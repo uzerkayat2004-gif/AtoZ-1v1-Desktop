@@ -22,6 +22,7 @@ import type {
   SequenceMode,
 } from '../../shared/types';
 import { apiClient } from '../engine/apiClient';
+import { buildOpenGameInviteLink } from '../engine/opengameBridge';
 import { copyTextToClipboard } from '../engine/shareCard';
 import { soundEngine } from '../engine/soundEngine';
 import {
@@ -658,6 +659,7 @@ function FriendDuelDialogBody({
                     onClick={() => {
                       const payload = buildFriendRoomSharePayload({
                         code: room.code,
+                        inviteUrl: buildOpenGameInviteLink(room.code),
                         todayPostUrl,
                       });
                       void copyTextToClipboard(payload.copyLink);
@@ -676,6 +678,7 @@ function FriendDuelDialogBody({
                     onClick={() => {
                       const payload = buildFriendRoomSharePayload({
                         code: room.code,
+                        inviteUrl: buildOpenGameInviteLink(room.code),
                         todayPostUrl,
                       });
                       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

@@ -18,6 +18,7 @@ import {
   APP_VERSION,
   COUNTRY_CONFIG,
   ELO_CONFIG,
+  FRIEND_ROOM_CONFIG,
   GAME_CONFIG,
   LIVE_MATCH_CONFIG,
   MATCHMAKING_CONFIG,
@@ -88,6 +89,7 @@ import { getDailyDuelRoundInfo } from '../../shared/sequences';
 import {
   buildCustomChallengeSharePayload,
   generateChallengeJoinCode,
+  isValidChallengeJoinCode,
   normalizeChallengeJoinCode,
 } from '../../shared/shareLinks';
 import {
@@ -1642,10 +1644,20 @@ export const localStore = {
       seenFeatureExplainers: state.voiceFeatureExplainers,
     };
 
-    const inviteCode = getOpenGameInviteCode();
-    const customChallenge = inviteCode
+    const rawInviteCode = getOpenGameInviteCode();
+    const normalizedInviteCode = rawInviteCode
+      ? normalizeChallengeJoinCode(rawInviteCode)
+      : null;
+    const isRoomInviteCode = Boolean(
+      normalizedInviteCode && normalizedInviteCode.length === FRIEND_ROOM_CONFIG.codeLength
+    );
+    const isCustomInviteCode = Boolean(
+      normalizedInviteCode && isValidChallengeJoinCode(normalizedInviteCode)
+    );
+    const inviteCode = isRoomInviteCode ? normalizedInviteCode : null;
+    const customChallenge = isCustomInviteCode
       ? Object.values(state.customChallenges).find(
-          (c) => c.joinCode === normalizeChallengeJoinCode(inviteCode)
+          (c) => c.joinCode === normalizedInviteCode
         )
       : undefined;
 
@@ -2184,7 +2196,7 @@ export const localStore = {
 
   async createRoom(body: FriendRoomCreateRequest): Promise<FriendRoom> {
     const state = loadPersistedState();
-    const code = generateChallengeJoinCode();
+    const code = generateChallengeJoinCode().slice(0, FRIEND_ROOM_CONFIG.codeLength);
     const room: FriendRoom = {
       code,
       host: {

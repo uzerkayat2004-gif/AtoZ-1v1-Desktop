@@ -15,6 +15,7 @@ export interface Env {
   ROOM: DurableObjectNamespace;
   MATCH: DurableObjectNamespace;
   CUP: DurableObjectNamespace;
+  CHALLENGE: DurableObjectNamespace;
   ALLOWED_ORIGINS?: string;
   TOKEN_SECRET?: string;
 }

@@ -22,6 +22,11 @@ import {
   resolveKeyboardHardwareVariants,
 } from '../shared/keyboardSkins';
 import { resolveInitialAppLanding } from '../shared/navigation';
+import {
+  classifyJoinOrRoomToken,
+  isValidChallengeJoinCode,
+  parseOpenGameQueryTokens,
+} from '../shared/shareLinks';
 import { generateSequence } from '../shared/sequences';
 import { getViewerCupCeremonyOutcome, type CupCeremonyOutcome } from '../shared/cup';
 import {
@@ -82,6 +87,7 @@ import {
   shouldAllowFocusRefresh,
 } from './engine/navPerf';
 import {
+  getOpenGameInviteCode,
   initOpenGame,
   installDesktopFrameGuards,
   markOpenGameReady,
@@ -177,23 +183,15 @@ function readInitialUrlAndShareTokens(): {
   challengeId: string | undefined;
   beatChallenge: BeatChallengePayload | null;
 } {
-  let roomCode: string | undefined;
-  let challengeId: string | undefined;
-  let beatChallenge: BeatChallengePayload | null = null;
-  try {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const sp = new URLSearchParams(window.location.search);
-      const qJoin = (sp.get('join') ?? sp.get('room'))?.trim().toUpperCase();
-      if (qJoin && (qJoin.length === 5 || qJoin.length === 6)) roomCode = qJoin;
-      const qChal = sp.get('challenge')?.trim();
-      if (!challengeId && qChal) challengeId = qChal;
-      const qBeat = sp.get('beat');
-      if (qBeat) beatChallenge = decodeBeatChallenge(qBeat);
-    }
-  } catch {
-    // ignore
+  if (typeof window === 'undefined' || !window.location?.search) {
+    return { roomCode: undefined, challengeId: undefined, beatChallenge: null };
   }
-  return { roomCode, challengeId, beatChallenge };
+  const parsed = parseOpenGameQueryTokens(window.location.search);
+  return {
+    roomCode: parsed.roomCode,
+    challengeId: parsed.challengeId,
+    beatChallenge: parsed.beatToken ? decodeBeatChallenge(parsed.beatToken) : null,
+  };
 }
 
 function consumeLaunchIntent(): LaunchIntent | null {
@@ -816,12 +814,14 @@ export function App() {
           }
         });
 
+        const ogInvite = classifyJoinOrRoomToken(getOpenGameInviteCode());
+
         // 1. Unified initial landing: Custom Challenge, Past-Day Final Boards, Play Today, or Home
         const landing = resolveInitialAppLanding({
           init: data,
           launchIntent: initialLaunchIntent,
           postDataChallengeId,
-          urlChallengeId: initialUrlTokens.challengeId,
+          urlChallengeId: initialUrlTokens.challengeId ?? ogInvite.challengeCode,
         });
 
         if (landing.screen === 'my-challenges' && !autoLaunchRanRef.current) {
@@ -840,7 +840,9 @@ export function App() {
           let resolvedView = landing.view;
           if (!resolvedView) {
             try {
-              const res = await apiClient.getCustomChallenge(landing.challengeId);
+              const res = isValidChallengeJoinCode(landing.challengeId)
+                ? await apiClient.getCustomChallengeByCode(landing.challengeId)
+                : await apiClient.getCustomChallenge(landing.challengeId);
               if (!active) return;
               resolvedView = res.view;
             } catch {
@@ -998,10 +1000,12 @@ export function App() {
         }
 
         // 2. Direct 1v1 Invite Link landing -> open straight into match lobby (no menus)
-        const inviteCode =
+        const inviteCodeCandidate =
           initialLaunchIntent?.inviteRoomCode ??
           data.inviteRoomCode ??
-          initialUrlTokens.roomCode;
+          initialUrlTokens.roomCode ??
+          ogInvite.roomCode;
+        const inviteCode = classifyJoinOrRoomToken(inviteCodeCandidate).roomCode;
         if (inviteCode && !autoLaunchRanRef.current) {
           if (!data.profile) {
             autoLaunchRanRef.current = true;

@@ -7,6 +7,7 @@ import {
 } from '../../src/shared/shareLinks';
 import { sanitizeFriendTauntConfig } from '../../src/shared/taunts';
 import type { CupTournamentView, FriendRoomCreateRequest, QueueType } from '../../src/shared/types';
+import { ChallengeDO } from './ChallengeDO';
 import { CupDO } from './CupDO';
 import { MatchDO } from './MatchDO';
 import { MatchmakerDO } from './MatchmakerDO';
@@ -29,7 +30,7 @@ import {
 } from './security';
 import type { Env, RoomInitPayload } from './types';
 
-export { CupDO, MatchDO, MatchmakerDO, RoomDO };
+export { ChallengeDO, CupDO, MatchDO, MatchmakerDO, RoomDO };
 
 function getPreviousDayKey(dayKey: string): string {
   const [y, m, d] = dayKey.split('-').map(Number);
@@ -249,8 +250,8 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       return jsonResponse({ error: 'Unable to allocate room code.' }, 503, request, env);
     }
 
-    // Room sub-routes: /api/rooms/:code(/join|/leave|/ws)
-    const roomMatch = /^\/api\/rooms\/([^/]+)(\/join|\/leave|\/ws)?$/.exec(url.pathname);
+    // Room sub-routes: /api/rooms/:code(/join|/leave|/ghost|/ws)
+    const roomMatch = /^\/api\/rooms\/([^/]+)(\/join|\/leave|\/ghost|\/ws)?$/.exec(url.pathname);
     if (roomMatch) {
       const decodedCode = safeDecodeURIComponent(roomMatch[1]!);
       const code = decodedCode ? sanitizeRoomCode(decodedCode) : null;
@@ -276,6 +277,20 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         const doRes = await stub.fetch('http://do/leave', {
           method: 'POST',
           headers: { 'X-Verified-User': userId },
+        });
+        return forwardJson(doRes, request, env);
+      }
+
+      if (sub === '/ghost' && request.method === 'POST') {
+        const bodyText = await readBoundedText(request, 16384);
+        if (!bodyText.ok) return jsonResponse({ error: bodyText.error }, bodyText.status, request, env);
+        const doRes = await stub.fetch('http://do/ghost', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Verified-User': userId,
+          },
+          body: bodyText.text,
         });
         return forwardJson(doRes, request, env);
       }
@@ -489,6 +504,73 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         const doRes = await stub.fetch(
           `http://do/watch?dayKey=${encodeURIComponent(dk)}&matchId=${encodeURIComponent(matchId)}`,
           { headers: { 'X-Verified-User': verifiedUserId } }
+        );
+        return forwardJson(doRes, request, env);
+      }
+    }
+
+    // Custom Challenges routes (ChallengeDO SQLite persistence across browsers)
+    if (url.pathname === '/api/challenges' && request.method === 'POST') {
+      const userId = await requireAuthUser(request, env);
+      if (!userId) return jsonResponse({ error: 'Bearer token required.' }, 401, request, env);
+      const rl = checkIsolateRateLimit(`challenges:${userId}`, 20, 60_000);
+      if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec, request, env);
+      const bodyText = await readBoundedText(request, 32768);
+      if (!bodyText.ok) return jsonResponse({ error: bodyText.error }, bodyText.status, request, env);
+      const stub = env.CHALLENGE.get(env.CHALLENGE.idFromName('global'));
+      const doRes = await stub.fetch('http://do/challenges', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Verified-User': userId,
+        },
+        body: bodyText.text,
+      });
+      return forwardJson(doRes, request, env);
+    }
+
+    if (url.pathname === '/api/challenges/mine' && request.method === 'GET') {
+      const userId = await requireAuthUser(request, env);
+      if (!userId) return jsonResponse({ error: 'Bearer token required.' }, 401, request, env);
+      const stub = env.CHALLENGE.get(env.CHALLENGE.idFromName('global'));
+      const doRes = await stub.fetch('http://do/challenges/mine', {
+        method: 'GET',
+        headers: { 'X-Verified-User': userId },
+      });
+      return forwardJson(doRes, request, env);
+    }
+
+    const challengeRoute = /^\/api\/challenges\/([^/]+)(\/attempt)?$/.exec(url.pathname);
+    if (challengeRoute) {
+      const decodedKey = safeDecodeURIComponent(challengeRoute[1]!);
+      if (!decodedKey) return jsonResponse({ error: 'Invalid challenge key.' }, 400, request, env);
+      const sub = challengeRoute[2] ?? '';
+      const stub = env.CHALLENGE.get(env.CHALLENGE.idFromName('global'));
+
+      if (!sub && request.method === 'GET') {
+        const doRes = await stub.fetch(`http://do/challenges/${encodeURIComponent(decodedKey.trim())}`, {
+          method: 'GET',
+        });
+        return forwardJson(doRes, request, env);
+      }
+
+      if (sub === '/attempt' && request.method === 'POST') {
+        const userId = await requireAuthUser(request, env);
+        if (!userId) return jsonResponse({ error: 'Bearer token required.' }, 401, request, env);
+        const rl = checkIsolateRateLimit(`challenge-attempt:${userId}`, 30, 60_000);
+        if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec, request, env);
+        const bodyText = await readBoundedText(request, 32768);
+        if (!bodyText.ok) return jsonResponse({ error: bodyText.error }, bodyText.status, request, env);
+        const doRes = await stub.fetch(
+          `http://do/challenges/${encodeURIComponent(decodedKey.trim())}/attempt`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Verified-User': userId,
+            },
+            body: bodyText.text,
+          }
         );
         return forwardJson(doRes, request, env);
       }
