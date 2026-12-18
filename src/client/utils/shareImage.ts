@@ -1,5 +1,6 @@
 import { resolveFriendlyTimeZoneName } from '../../shared/calendar';
 import { isForbiddenShareUrl, sanitizePublicUrl } from '../../shared/shareLinks';
+import { getCanonicalPublicHostLabel } from '../engine/opengameBridge';
 import { renderShareCardBlob, type ShareCardParams } from '../engine/shareCard';
 
 export type ShareImageActionId = 'share' | 'download' | 'copy-image';
@@ -394,10 +395,7 @@ export async function getOrGenerateShareCardImage(
   }
 
   const linkLabel =
-    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') ||
-    (typeof window !== 'undefined' && window.location.host
-      ? window.location.host
-      : 'atoz-1v1.streamlaughs.workers.dev');
+    spec.postUrl?.replace(/^https?:\/\/(www\.)?/, '') || getCanonicalPublicHostLabel();
   ctx.fillStyle = '#94A3B8';
   ctx.font = '600 24px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillText(linkLabel.slice(0, 62), 100, footerY + 60);
@@ -412,7 +410,7 @@ export async function getOrGenerateShareCardImage(
   const dataUrl = canvas.toDataURL('image/png');
   const objectUrl = URL.createObjectURL(blob);
   const cached: CachedShareImage = { blob, objectUrl, dataUrl, filename };
-  imageCache.set(spec.resultKey, cached);
+  setCachedShareImage(spec.resultKey, cached);
   return cached;
 }
 

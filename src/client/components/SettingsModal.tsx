@@ -533,7 +533,7 @@ export function SettingsModal({
                             void soundEngine.previewMusicTrack(track.id);
                           }
                         }}
-                        disabled={settings.masterMuted}
+                        disabled={settings.masterMuted || settings.musicVolume <= 0.01}
                         aria-label={isPreviewing ? `Stop ${track.name} preview` : `Preview ${track.name} for 10s`}
                         className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
                           isPreviewing
@@ -659,11 +659,13 @@ export function SettingsModal({
                 checked={settings.showAmbientBg}
                 onChange={(v) => onUpdateSetting('showAmbientBg', v)}
               />
-              <CreamySwitch
-                label="Touch haptics (mobile vibration)"
-                checked={settings.hapticsEnabled ?? true}
-                onChange={(v) => onUpdateSetting('hapticsEnabled', v)}
-              />
+              {typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function' && (
+                <CreamySwitch
+                  label="Touch haptics (mobile vibration)"
+                  checked={settings.hapticsEnabled ?? true}
+                  onChange={(v) => onUpdateSetting('hapticsEnabled', v)}
+                />
+              )}
               <div className="space-y-0.5 rounded-xl bg-black/3 px-1 py-0.5 dark:bg-white/4">
                 <CreamySwitch
                   label="Practice key guide"

@@ -25,6 +25,8 @@ jobs:
       - name: Install Dependencies
         run: npm install --no-fund
       - parallel:
+          - name: Verify Audio Clips
+            run: npm run verify:clips
           - name: Typecheck
             run: npm run test:types
           - name: Lint

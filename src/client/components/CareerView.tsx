@@ -324,21 +324,30 @@ export function CareerView({
     };
   }, [previewUrl]);
 
-  const buildCardParams = (): ShareCardParams => ({
-    variant: 'solo',
-    username: profile.username,
-    avatarUrl: profile.avatarUrl,
-    countryCode: profile.countryCode,
-    challengeName: soloStatus.officialTimeMs ? "Today's Solo" : 'Solo Sprint PB',
-    timeMs: soloStatus.officialTimeMs ?? profile.sprintPbMs,
-    rankToday: soloStatus.rank,
-    totalPlayers: soloStatus.totalPlayers,
-    streak: profile.streak,
-    letterAvgMs: Object.keys(letterAvgMap).length > 0 ? letterAvgMap : undefined,
-    slowestKey: slowTop3[0] ? { letter: slowTop3[0].letter, ms: slowTop3[0].avgMs } : undefined,
-    postNumber,
-    theme,
-  });
+  const buildCardParams = (): ShareCardParams => {
+    const isCount =
+      soloStatus.scoreUnit === 'letters' && typeof soloStatus.officialLettersCount === 'number';
+    return {
+      variant: 'solo',
+      username: profile.username,
+      avatarUrl: profile.avatarUrl,
+      countryCode: profile.countryCode,
+      challengeName: isCount || soloStatus.officialTimeMs ? "Today's Solo" : 'Solo Sprint PB',
+      timeMs: isCount
+        ? (soloStatus.officialTimeMs ?? null)
+        : (soloStatus.officialTimeMs ?? profile.sprintPbMs),
+      ...(isCount
+        ? { scoreUnit: 'letters' as const, lettersCount: soloStatus.officialLettersCount ?? undefined }
+        : {}),
+      rankToday: soloStatus.rank,
+      totalPlayers: soloStatus.totalPlayers,
+      streak: profile.streak,
+      letterAvgMs: Object.keys(letterAvgMap).length > 0 ? letterAvgMap : undefined,
+      slowestKey: slowTop3[0] ? { letter: slowTop3[0].letter, ms: slowTop3[0].avgMs } : undefined,
+      postNumber,
+      theme,
+    };
+  };
 
   const handleShareCard = async () => {
     setCopyingCard(true);

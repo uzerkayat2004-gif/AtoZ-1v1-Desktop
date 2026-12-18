@@ -18,7 +18,9 @@ export function ShareCardModal({
   open,
   previewUrl,
   statusMessage,
+  copying,
   imageSpec,
+  onCopyAgain,
   onClose,
 }: ShareCardModalProps) {
   useEffect(() => {
@@ -81,6 +83,17 @@ export function ShareCardModal({
             <div className="rounded-xl bg-win/12 px-3 py-2 text-xs font-bold text-win">
               {statusMessage}
             </div>
+          )}
+
+          {!imageSpec && onCopyAgain && (
+            <button
+              type="button"
+              disabled={Boolean(copying)}
+              onClick={onCopyAgain}
+              className="btn btn-primary btn-sm w-full"
+            >
+              {copying ? 'Copying Card...' : 'Copy Card Again'}
+            </button>
           )}
 
           <button type="button" onClick={onClose} className="btn btn-secondary btn-sm w-full">

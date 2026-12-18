@@ -341,26 +341,43 @@ export function adaptTrollPranksToSequence(
   sequence: readonly string[]
 ): TrollPrankSpec[] {
   const finalLetter = sequence[sequence.length - 1] ?? 'Z';
+  const pickDistinctLetter = (candidate: string | undefined, forbidden: Set<string>, fallbackList: string[]): string => {
+    if (candidate && !forbidden.has(candidate)) return candidate;
+    return fallbackList.find((ch) => !forbidden.has(ch)) ?? candidate ?? 'X';
+  };
   return pranks.map((p) => {
     const seqTrigger = sequence[p.triggerIndex] ?? p.triggerLetter;
     const seqNext = sequence[p.triggerIndex + 1] ?? finalLetter;
+    const forbidden = new Set<string>([seqTrigger, seqNext]);
+    const safeDetour = p.detourLetter
+      ? pickDistinctLetter(p.detourLetter, forbidden, ['Q', 'X', 'Z', 'K', 'J'])
+      : p.detourLetter;
+    const safeSwap = p.swapWithLetter
+      ? pickDistinctLetter(p.swapWithLetter, forbidden, ['X', 'Q', 'K', 'V', 'M'])
+      : p.swapWithLetter;
+    const safeDecoy = p.decoyLetter
+      ? pickDistinctLetter(p.decoyLetter, forbidden, ['P', 'W', 'Y', 'B', 'G'])
+      : p.decoyLetter;
     let taunt = p.taunt;
     if (p.kind === 'fake-finish') {
       taunt = `Congrats you won—PSYCH! You still forgot ${finalLetter}!`;
-    } else if (p.kind === 'detour' && p.detourLetter) {
-      taunt = `Detour! Hit ${p.detourLetter} before ${seqNext}!`;
-    } else if (p.kind === 'key-swap' && p.swapWithLetter) {
-      taunt = `Key Swap! ${seqNext} and ${p.swapWithLetter} traded places for 3 letters!`;
-    } else if (p.kind === 'meme-roast' && p.swapWithLetter) {
-      taunt = `Emotional Damage! ${seqNext} and ${p.swapWithLetter} swapped seats!`;
-    } else if (p.kind === 'decoy' && p.decoyLetter) {
-      taunt = `Decoy! Don't tap the glowing ${p.decoyLetter}—stay on ${seqNext}!`;
+    } else if (p.kind === 'detour' && safeDetour) {
+      taunt = `Detour! Hit ${safeDetour} before ${seqNext}!`;
+    } else if (p.kind === 'key-swap' && safeSwap) {
+      taunt = `Key Swap! ${seqNext} and ${safeSwap} traded places for 3 letters!`;
+    } else if (p.kind === 'meme-roast' && safeSwap) {
+      taunt = `Emotional Damage! ${seqNext} and ${safeSwap} swapped seats!`;
+    } else if (p.kind === 'decoy' && safeDecoy) {
+      taunt = `Decoy! Don't tap the glowing ${safeDecoy}—stay on ${seqNext}!`;
     } else if (p.kind === 'double-tap') {
       taunt = `Double Tap! Hit ${seqNext} TWICE to unlock it!`;
     }
     return {
       ...p,
       triggerLetter: seqTrigger,
+      ...(safeDetour !== undefined ? { detourLetter: safeDetour } : {}),
+      ...(safeSwap !== undefined ? { swapWithLetter: safeSwap } : {}),
+      ...(safeDecoy !== undefined ? { decoyLetter: safeDecoy } : {}),
       taunt,
     };
   });

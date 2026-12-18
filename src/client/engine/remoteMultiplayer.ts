@@ -1,3 +1,4 @@
+import type { BeatChallengePayload } from '../../shared/beatChallenge';
 import type {
   CupFinishMatchResponse,
   CupMatch,
@@ -768,6 +769,7 @@ export const remoteMultiplayer = {
       keyLog?: KeyLogEntry[] | undefined;
       inputMode?: RaceInputMode | undefined;
       falseStarted?: boolean | undefined;
+      liveRoomCode?: string | null | undefined;
     },
     claim: RemotePlayerClaim
   ): Promise<{ challenge: CustomChallenge }> {
@@ -775,6 +777,25 @@ export const remoteMultiplayer = {
     return workerFetch<{ challenge: CustomChallenge }>(
       `/api/challenges/${encodeURIComponent(clean)}/attempt`,
       { method: 'POST', body, claim }
+    );
+  },
+
+  async createBeatChallenge(
+    beat: BeatChallengePayload
+  ): Promise<{ code: string; beat: BeatChallengePayload }> {
+    return workerFetch<{ code: string; beat: BeatChallengePayload }>('/api/beats', {
+      method: 'POST',
+      body: { beat },
+      authRequired: false,
+    });
+  },
+
+  async fetchBeatChallenge(
+    code: string
+  ): Promise<{ code: string; beat: BeatChallengePayload }> {
+    return workerFetch<{ code: string; beat: BeatChallengePayload }>(
+      `/api/beats/${encodeURIComponent(code.trim())}`,
+      { method: 'GET', authRequired: false }
     );
   },
 

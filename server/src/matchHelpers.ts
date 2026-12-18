@@ -105,9 +105,19 @@ export function buildServerEloChangeSummary(params: {
 }
 
 export function generateSequenceForMatchRound(
-  match: Pick<MatchState, 'mode' | 'matchId' | 'sequenceMode' | 'runs' | 'mixedBo7' | 'duelKind' | 'dayKey'>,
+  match: Pick<
+    MatchState,
+    'mode' | 'matchId' | 'sequenceMode' | 'runs' | 'mixedBo7' | 'duelKind' | 'dayKey' | 'customRule'
+  >,
   roundNumber: number
 ): { sequenceMode: SequenceMode; sequence: string[]; ruleLabel?: string | undefined } {
+  if (match.customRule && match.customRule.sequence.length > 0) {
+    return {
+      sequenceMode: 'classic',
+      sequence: [...match.customRule.sequence],
+      ruleLabel: match.customRule.ruleLabel,
+    };
+  }
   const seed = `${match.matchId}:r${roundNumber}`;
   if (match.mode === 'duel-daily' && match.duelKind) {
     return getDailyDuelRoundInfo(match.dayKey, match.duelKind, match.matchId, roundNumber);
@@ -123,11 +133,13 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
   const now = Date.now();
   const dayKey = getUtcDayKey();
   const dailyDuel = payload.mode === 'duel-daily' ? getDailyMetadata(dayKey).duel : null;
+  const customRule = payload.mode === 'friend' ? payload.customRule : undefined;
 
   const sequenceMode: SequenceMode = dailyDuel?.sequenceMode ?? payload.sequenceMode ?? 'classic';
   const seriesFormat: SeriesFormat = dailyDuel?.seriesFormat ?? payload.seriesFormat ?? 3;
   const runs = dailyDuel?.runs ?? 1;
   const roundLimitMs =
+    customRule?.limitMs ??
     dailyDuel?.roundLimitMs ??
     (payload.mode === 'friend'
       ? GAME_CONFIG.friendRoomRoundLimitMs
@@ -136,16 +148,22 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
   const p1 = payload.players[0];
   const p2 = payload.players[1];
   const round1Info =
-    payload.mode === 'duel-daily' && dailyDuel
-      ? getDailyDuelRoundInfo(dayKey, dailyDuel.kind, payload.matchId, 1)
-      : {
-          sequenceMode,
-          sequence: generateSequence(sequenceMode, {
-            runs,
-            seed: `${payload.matchId}:r1`,
-          }),
-          ruleLabel: undefined,
-        };
+    customRule && customRule.sequence.length > 0
+      ? {
+          sequenceMode: 'classic' as SequenceMode,
+          sequence: [...customRule.sequence],
+          ruleLabel: customRule.ruleLabel,
+        }
+      : payload.mode === 'duel-daily' && dailyDuel
+        ? getDailyDuelRoundInfo(dayKey, dailyDuel.kind, payload.matchId, 1)
+        : {
+            sequenceMode,
+            sequence: generateSequence(sequenceMode, {
+              runs,
+              seed: `${payload.matchId}:r1`,
+            }),
+            ruleLabel: undefined,
+          };
   const round1Mode = round1Info.sequenceMode;
   const seq = round1Info.sequence;
   const handicapMsByUser = dailyDuel?.handicapEnabled
@@ -183,7 +201,11 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
   const startImmediately = Boolean(payload.startImmediately && !hasAwayPlayer);
   const readyBy: Record<string, boolean> = {};
   if (botPlayer) readyBy[botPlayer.userId] = true;
-  if (startImmediately) readyBy[humanPlayer.userId] = true;
+  if (startImmediately) {
+    for (const p of [p1, p2]) {
+      if (!p.isBot) readyBy[p.userId] = true;
+    }
+  }
 
   const readyTimeoutMs = hasAwayPlayer
     ? LIVE_MATCH_CONFIG.awayCancelMs
@@ -219,8 +241,15 @@ export function createInitialMatchState(payload: MatchInitPayload): MatchState {
     runs,
     letterCount: seq.length,
     roundLimitMs,
-    ...(dailyDuel?.clickOnly || dailyDuel?.mirrored ? { clickOnly: true, mirrored: true } : {}),
-    ...(dailyDuel?.suddenDeath ? { suddenDeath: true } : {}),
+    ...((dailyDuel?.clickOnly || dailyDuel?.mirrored || customRule?.clickOnly || customRule?.mirrored)
+      ? {
+          clickOnly: Boolean(dailyDuel?.clickOnly || dailyDuel?.mirrored || customRule?.clickOnly || customRule?.mirrored),
+          mirrored: Boolean(dailyDuel?.mirrored || customRule?.mirrored),
+        }
+      : {}),
+    ...(customRule?.blackoutImmediate ? { blackoutImmediate: true } : {}),
+    ...(dailyDuel?.suddenDeath || customRule?.suddenDeath ? { suddenDeath: true } : {}),
+    ...(customRule ? { customRule } : {}),
     ...(dailyDuel?.handicapEnabled ? { handicapEnabled: true, handicapMsByUser } : {}),
     ...(dailyDuel?.tugOfWar ? { tugOfWar: true } : {}),
     ...(dailyDuel?.stealOnMistake ? { stealOnMistake: true } : {}),

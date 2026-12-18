@@ -15,16 +15,21 @@ import {
   X,
 } from 'lucide-react';
 import type { DailyMetadata, TwistSpec } from '../../shared/types';
-import { soundEngine } from '../engine/soundEngine';
+import { resolveWebviewAssetUrl, soundEngine } from '../engine/soundEngine';
 
-const OVERVIEW_AUDIO_SRC = '/audio/voice/how-to-play-overview.mp3';
+const OVERVIEW_AUDIO_REL = 'audio/voice/how-to-play-overview.mp3';
 let cachedOverviewBlobUrl: string | null = null;
 let overviewBlobPromise: Promise<string> | null = null;
 
+function getOverviewAudioSrc(): string {
+  return resolveWebviewAssetUrl(OVERVIEW_AUDIO_REL);
+}
+
 async function getOverviewAudioUrl(): Promise<string> {
   if (cachedOverviewBlobUrl) return cachedOverviewBlobUrl;
+  const fallbackSrc = getOverviewAudioSrc();
   if (!overviewBlobPromise) {
-    overviewBlobPromise = fetch(OVERVIEW_AUDIO_SRC)
+    overviewBlobPromise = fetch(fallbackSrc)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.blob();
@@ -35,7 +40,7 @@ async function getOverviewAudioUrl(): Promise<string> {
       })
       .catch(() => {
         overviewBlobPromise = null;
-        return OVERVIEW_AUDIO_SRC;
+        return fallbackSrc;
       });
   }
   return overviewBlobPromise;
@@ -131,7 +136,7 @@ export function HowToPlayModal({ open, onClose, daily, twist }: HowToPlayModalPr
       return;
     }
     if (!el.src) {
-      el.src = OVERVIEW_AUDIO_SRC;
+      el.src = getOverviewAudioSrc();
     }
   }, []);
 
@@ -149,7 +154,10 @@ export function HowToPlayModal({ open, onClose, daily, twist }: HowToPlayModalPr
     }
 
     const mix = soundEngine.getMix();
-    el.volume = mix.masterMuted ? 0 : Math.max(0.15, Math.min(1, mix.voiceVolume));
+    el.volume =
+      mix.masterMuted || !mix.voiceEnabled
+        ? 0
+        : Math.max(0, Math.min(1, mix.voiceVolume));
     soundEngine.stopActiveVoice();
     soundEngine.setExternalVoiceDucking(true);
     ensureAudioReadySyncOrFallback(el);
@@ -172,7 +180,10 @@ export function HowToPlayModal({ open, onClose, daily, twist }: HowToPlayModalPr
     setAudioError(null);
     soundEngine.unlockFromGesture();
     const mix = soundEngine.getMix();
-    el.volume = mix.masterMuted ? 0 : Math.max(0.15, Math.min(1, mix.voiceVolume));
+    el.volume =
+      mix.masterMuted || !mix.voiceEnabled
+        ? 0
+        : Math.max(0, Math.min(1, mix.voiceVolume));
     soundEngine.stopActiveVoice();
     soundEngine.setExternalVoiceDucking(true);
     ensureAudioReadySyncOrFallback(el);

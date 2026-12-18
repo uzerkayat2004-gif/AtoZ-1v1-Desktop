@@ -137,14 +137,44 @@ export function sanitizeDisplayName(raw: string | null | undefined, fallback = '
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
-export function resolveOpenGamePlayerName(player: Player | null | undefined, storedName?: string | null): string {
+export const OPENGAME_PUBLIC_PAGE_URL = 'https://opengame.io/g/j7xcpv5222';
+export const OPENGAME_PUBLIC_HOST_LABEL = 'opengame.io/g/j7xcpv5222';
+
+export function getCanonicalPublicOrigin(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    !/\.opengame\.gg$/i.test(window.location.hostname)
+  ) {
+    return `${window.location.origin}${window.location.pathname.replace(/\/+$/, '')}`;
+  }
+  return OPENGAME_PUBLIC_PAGE_URL;
+}
+
+export function getCanonicalPublicHostLabel(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.host &&
+    !/\.opengame\.gg$/i.test(window.location.hostname)
+  ) {
+    return window.location.host;
+  }
+  return OPENGAME_PUBLIC_HOST_LABEL;
+}
+
+export function resolveOpenGamePlayerName(
+  player: Player | null | undefined,
+  storedName?: string | null
+): string {
+  const cleanedStored =
+    storedName && storedName.trim().length > 0 ? sanitizeDisplayName(storedName, '') : '';
+  if (cleanedStored && cleanedStored.toLowerCase() !== 'player') {
+    return cleanedStored;
+  }
   if (player && typeof player.handle === 'string' && player.handle.trim().length > 0) {
     return sanitizeDisplayName(player.handle, 'Player');
   }
-  if (storedName && storedName.trim().length > 0) {
-    return sanitizeDisplayName(storedName, 'Player');
-  }
-  return 'Player';
+  return cleanedStored || 'Player';
 }
 
 export function subscribeOpenGameLifecycle(handlers: OpenGameLifecycleHandlers): () => void {
@@ -218,9 +248,14 @@ export function buildOpenGameInviteLink(code: string): string {
     const sdkLink = cachedOg?.invite.link(normalized);
     if (sdkLink) return sdkLink;
   } catch {
-    // Fall through to standalone URL builder
+    // Fall through to canonical page URL builder
   }
   if (typeof window !== 'undefined') {
+    if (/\.opengame\.gg$/i.test(window.location.hostname)) {
+      const url = new URL(OPENGAME_PUBLIC_PAGE_URL);
+      url.searchParams.set('join', normalized);
+      return url.toString();
+    }
     const url = new URL(window.location.href);
     url.search = '';
     url.hash = '';
@@ -238,8 +273,14 @@ export async function submitOpenGameScore(
   if (!canUseOpenGameLeaderboards()) return false;
   try {
     const og = await ensureOgSdk();
-    const rounded = Math.max(1500, Math.round(timeMs));
-    const res = await og.leaderboard(boardKey).submit(rounded, meta);
+    const boardSpec = (LOCAL_MANIFEST_BOARDS.leaderboards ?? []).find((b) => b.key === boardKey);
+    const minAllowed = boardSpec?.min ?? 500;
+    const maxAllowed = boardSpec?.max ?? 120_000;
+    const rawRounded = Math.round(timeMs);
+    if (rawRounded < minAllowed || rawRounded > maxAllowed) {
+      return false;
+    }
+    const res = await og.leaderboard(boardKey).submit(rawRounded, meta);
     return res.ok;
   } catch {
     return false;

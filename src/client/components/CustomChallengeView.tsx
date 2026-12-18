@@ -30,6 +30,7 @@ import {
 } from '../../shared/shareLinks';
 import type { CustomChallengeView, PlayerProfile } from '../../shared/types';
 import { apiClient } from '../engine/apiClient';
+import { buildOpenGameInviteLink } from '../engine/opengameBridge';
 import { copyTextToClipboard } from '../engine/shareCard';
 import { soundEngine } from '../engine/soundEngine';
 import { formatLimitSeconds, formatMs } from '../engine/typingEngine';
@@ -54,7 +55,7 @@ type CustomChallengeViewPanelProps = {
   onToggleSound: () => void;
   onUpdateView: (next: CustomChallengeView) => void;
   onPlayRun: (challengeId: string, isHostSetup: boolean) => void;
-  onJoinedLiveRoom: (roomCode: string) => void;
+  onJoinedLiveRoom: (roomCode: string, asCreatorLobby?: boolean) => void;
   onBack: () => void;
   onHome?: (() => void) | undefined;
   onRequireLogin: () => void;
@@ -90,13 +91,14 @@ export function CustomChallengeViewPanel({
   const standingsRef = useRef<HTMLDivElement | null>(null);
 
   const joinCode = challenge.joinCode ?? generateChallengeJoinCode(challenge.id);
+  const canonicalInviteUrl = buildOpenGameInviteLink(joinCode);
   const sharePayload = buildCustomChallengeSharePayload({
     title: view.title,
     ruleLabel: challenge.ruleLabel,
     hostUsername: challenge.hostUsername,
     hostTimeMs: challenge.hostTimeMs,
     timeLeftLabel: view.timeLeftLabel,
-    postUrl: challenge.postUrl,
+    postUrl: challenge.postUrl || canonicalInviteUrl,
     joinCode,
     mainPostUrl: todayPostUrl,
   });
@@ -109,64 +111,84 @@ export function CustomChallengeViewPanel({
     return () => cancelAnimationFrame(raf);
   }, [initialFocusResults]);
 
+  useEffect(() => {
+    if (view.isClosed || view.isExpired) return;
+    const needsLiveSync =
+      challenge.mode === 'live' ||
+      view.viewerJoinStatus === 'pending' ||
+      (view.viewerIsHost && challenge.approveJoiners);
+    if (!needsLiveSync) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void apiClient
+        .getCustomChallenge(challenge.id)
+        .then((res) => {
+          if (active && res?.view) {
+            onUpdateView(res.view);
+          }
+        })
+        .catch(() => undefined);
+    }, 3500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [
+    challenge.approveJoiners,
+    challenge.id,
+    challenge.mode,
+    onUpdateView,
+    view.isClosed,
+    view.isExpired,
+    view.viewerIsHost,
+    view.viewerJoinStatus,
+  ]);
+
   const scrollToResults = () => {
     setResultsHighlighted(true);
     standingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const ensurePublishedSharePayload = async (_nativeEvent?: globalThis.MouseEvent) => {
-    if (challenge.postId && challenge.postUrl) {
-      return sharePayload;
-    }
-    if (!view.viewerIsHost || challenge.status === 'awaiting-host') {
-      return sharePayload;
-    }
+  const syncPublishedPostBestEffort = () => {
+    if (challenge.postId && challenge.postUrl) return;
+    if (!view.viewerIsHost || challenge.status === 'awaiting-host' || publishing) return;
     setPublishing(true);
-    try {
-      const res = await apiClient.publishCustomChallengePost({
+    void apiClient
+      .publishCustomChallengePost({
         challengeId: challenge.id,
         allowRunAsUser: false,
-      });
-      if (res.view) {
-        onUpdateView(res.view);
-      }
-      return buildCustomChallengeSharePayload({
-        title: res.view?.title ?? view.title,
-        ruleLabel: res.view?.challenge.ruleLabel ?? challenge.ruleLabel,
-        hostUsername: res.view?.challenge.hostUsername ?? challenge.hostUsername,
-        hostTimeMs: res.view?.challenge.hostTimeMs ?? challenge.hostTimeMs,
-        timeLeftLabel: res.view?.timeLeftLabel ?? view.timeLeftLabel,
-        postUrl: res.postUrl ?? res.view?.challenge.postUrl ?? challenge.postUrl,
-        joinCode: res.view?.challenge.joinCode ?? joinCode,
-        mainPostUrl: todayPostUrl,
-      });
-    } catch {
-      return sharePayload;
-    } finally {
-      setPublishing(false);
-    }
+      })
+      .then((res) => {
+        if (res.view) onUpdateView(res.view);
+      })
+      .catch(() => undefined)
+      .finally(() => setPublishing(false));
   };
 
-  const handleCopyChallengeLink = async (e: MouseEvent<HTMLButtonElement>) => {
-    const resolvedPayload = await ensurePublishedSharePayload(e.nativeEvent);
-    await copyTextToClipboard(resolvedPayload.copyLink);
+  const handleCopyChallengeLink = async (_e: MouseEvent<HTMLButtonElement>) => {
+    const ok = await copyTextToClipboard(sharePayload.copyLink);
+    syncPublishedPostBestEffort();
+    if (!ok) {
+      showToast('Copy failed — use Share or copy join code manually.');
+      return;
+    }
     setCopied(true);
     showToast(
-      resolvedPayload.isPostPermalink
+      sharePayload.isPostPermalink
         ? 'Challenge invite link copied!'
         : `Join code ${joinCode} copied!`
     );
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const handleNativeShare = async (e: MouseEvent<HTMLButtonElement>) => {
-    const resolvedPayload = await ensurePublishedSharePayload(e.nativeEvent);
+  const handleNativeShare = async (_e: MouseEvent<HTMLButtonElement>) => {
+    syncPublishedPostBestEffort();
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: resolvedPayload.title,
-          text: resolvedPayload.text,
-          url: resolvedPayload.url,
+          title: sharePayload.title,
+          text: sharePayload.text,
+          url: sharePayload.url,
         });
         showToast('Opened share');
         return;
@@ -174,10 +196,14 @@ export function CustomChallengeViewPanel({
         if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
-    await copyTextToClipboard(resolvedPayload.fullShareText);
+    const ok = await copyTextToClipboard(sharePayload.fullShareText);
+    if (!ok) {
+      showToast('Unable to copy automatically — share code ' + joinCode + '.');
+      return;
+    }
     setCopied(true);
     showToast(
-      resolvedPayload.isPostPermalink
+      sharePayload.isPostPermalink
         ? 'Challenge link & details copied!'
         : `Challenge code ${joinCode} copied!`
     );
@@ -288,38 +314,6 @@ export function CustomChallengeViewPanel({
     }
   };
 
-  const handlePublishPost = async (_e: MouseEvent<HTMLButtonElement>) => {
-    setPublishing(true);
-    try {
-      const res = await apiClient.publishCustomChallengePost({
-        challengeId: challenge.id,
-        allowRunAsUser: false,
-      });
-      onUpdateView(res.view);
-      if (res.postUrl) {
-        await copyTextToClipboard(res.postUrl);
-        showToast({ appearance: 'success', text: 'Invite link copied!' });
-      } else {
-        const fallbackPayload = buildCustomChallengeSharePayload({
-          title: res.view.title,
-          ruleLabel: res.view.challenge.ruleLabel,
-          hostUsername: res.view.challenge.hostUsername,
-          hostTimeMs: res.view.challenge.hostTimeMs,
-          timeLeftLabel: res.view.timeLeftLabel,
-          postUrl: res.view.challenge.postUrl,
-          joinCode: res.view.challenge.joinCode ?? joinCode,
-          mainPostUrl: todayPostUrl,
-        });
-        await copyTextToClipboard(fallbackPayload.copyLink);
-        showToast(`Join code ${joinCode} copied!`);
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to copy challenge invite.');
-    } finally {
-      setPublishing(false);
-    }
-  };
-
   const handleSaveChallengeEdit = async (params: EditCustomChallengeSubmitParams) => {
     setEditSaving(true);
     setEditError(null);
@@ -368,7 +362,15 @@ export function CustomChallengeViewPanel({
     try {
       const res = await apiClient.startLiveCustomChallenge(challenge.id);
       onUpdateView(res.view);
-      showToast({ appearance: 'success', text: 'Live race started!' });
+      if (res.view.challenge.liveRoomCode) {
+        showToast({
+          appearance: 'success',
+          text: `Live lobby ${res.view.challenge.liveRoomCode} open — waiting for friend!`,
+        });
+        onJoinedLiveRoom(res.view.challenge.liveRoomCode, true);
+      } else {
+        showToast({ appearance: 'success', text: 'Live race started!' });
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to start live race.');
     } finally {
@@ -383,10 +385,17 @@ export function CustomChallengeViewPanel({
     }
     setBusy(true);
     try {
+      const prevRoomCode = challenge.liveRoomCode ?? null;
       const res = await apiClient.requestLiveCustomChallenge(challenge.id);
       onUpdateView(res.view);
-      showToast({ appearance: 'success', text: `Live 1v1 request sent! Room ${res.roomCode}` });
-      onJoinedLiveRoom(res.roomCode);
+      const joiningExisting = Boolean(prevRoomCode && res.roomCode === prevRoomCode);
+      showToast({
+        appearance: 'success',
+        text: joiningExisting
+          ? `Joining live 1v1 room ${res.roomCode}...`
+          : `Live 1v1 lobby ${res.roomCode} opened!`,
+      });
+      onJoinedLiveRoom(res.roomCode, !joiningExisting);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to start live 1v1.');
     } finally {
@@ -867,15 +876,15 @@ export function CustomChallengeViewPanel({
                     Start Live Race
                   </button>
                 )}
-                {challenge.status !== 'awaiting-host' && !challenge.postId && (
+                {challenge.liveRoomCode && !isClosedOrExpired && (
                   <button
                     type="button"
-                    disabled={publishing}
-                    onClick={(e) => void handlePublishPost(e)}
-                    className="btn btn-primary min-w-fit flex-1 whitespace-nowrap"
+                    onClick={() => onJoinedLiveRoom(challenge.liveRoomCode!, true)}
+                    className="btn btn-secondary min-w-fit whitespace-nowrap"
+                    data-testid="custom-host-live-lobby-btn"
                   >
-                    <Share2 className="h-4 w-4 shrink-0" />
-                    {publishing ? 'Copying link...' : 'Copy Invite Link'}
+                    <Radio className="h-4 w-4 text-accent" />
+                    Live Lobby ({challenge.liveRoomCode})
                   </button>
                 )}
                 <button
@@ -943,6 +952,11 @@ export function CustomChallengeViewPanel({
                   See results
                 </button>
               </div>
+            ) : challenge.status === 'awaiting-host' ? (
+              <div className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2.5 text-xs font-extrabold text-amber-700 dark:text-amber-300">
+                <Clock className="h-4 w-4" />
+                Waiting for {challenge.hostUsername} to lock their base time first
+              </div>
             ) : view.viewerJoinStatus === 'none' ? (
               <button
                 type="button"
@@ -1005,7 +1019,7 @@ export function CustomChallengeViewPanel({
                   See results
                 </button>
 
-                {view.hostOnline && !view.isExpired && challenge.status !== 'closed' && (
+                {(challenge.liveRoomCode || (view.hostOnline && !view.isExpired && challenge.status !== 'closed')) && (
                   <button
                     type="button"
                     disabled={busy}
@@ -1013,7 +1027,9 @@ export function CustomChallengeViewPanel({
                     className="btn btn-secondary"
                   >
                     <Swords className="h-4 w-4" />
-                    Ask for live 1v1
+                    {challenge.liveRoomCode
+                      ? `Join Live 1v1 (${challenge.liveRoomCode})`
+                      : 'Ask for live 1v1'}
                   </button>
                 )}
               </>

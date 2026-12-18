@@ -6,7 +6,7 @@ import { showToast } from '../utils/toast';
 import { formatLocalTimeWithZone, getNextUtcResetMs } from '../../shared/calendar';
 import type { CupCeremonyOutcome } from '../../shared/cup';
 import type { AudioProfile, PlayerProfile } from '../../shared/types';
-import { apiClient } from '../engine/apiClient';
+import { apiClient, getServerNowMs } from '../engine/apiClient';
 import { copyTextToClipboard } from '../engine/shareCard';
 import { soundEngine } from '../engine/soundEngine';
 import { formatMs } from '../engine/typingEngine';
@@ -81,17 +81,20 @@ export function CupCeremonyModal({
         lossDeckContextKey: `cup-ceremony:${dayKey}`,
       });
     }
+  }, [audioProfile, dayKey, open, outcome, profile]);
 
+  useEffect(() => {
+    if (!open) return;
     return () => {
       soundEngine.stopActiveVoice();
       soundEngine.setLobbyMusicWanted(true, 400);
     };
-  }, [audioProfile, dayKey, open, outcome, profile]);
+  }, [open]);
 
   if (!open || !outcome || !profile) return null;
 
   const isWinner = outcome.kind === 'winner';
-  const nextCupLocal = formatLocalTimeWithZone(getNextUtcResetMs());
+  const nextCupLocal = formatLocalTimeWithZone(getNextUtcResetMs(getServerNowMs()));
 
   const handleShareWin = async (_e: MouseEvent<HTMLButtonElement>) => {
     setSharing(true);
@@ -321,7 +324,7 @@ export function CupCeremonyModal({
                   challengeName: isWinner ? 'Daily Cup Champion' : outcome.stageLabel,
                   timeMs: outcome.finalTimeMs ?? null,
                   streak: profile.streak,
-                  cupWinsCount: isWinner ? (profile.cupWins ?? 0) + 1 : profile.cupWins,
+                  cupWinsCount: profile.cupWins,
                   postNumber,
                   theme,
                 },

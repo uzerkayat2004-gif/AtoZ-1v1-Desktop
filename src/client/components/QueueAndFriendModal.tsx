@@ -72,6 +72,7 @@ function QueueSearchDialog({
   }, [onMatched, audioProfile]);
   const joinedAtMsRef = useRef<number>(0);
   const matchedDeliveredRef = useRef(false);
+  const deliverMatchRef = useRef<(m: MatchState) => void>(() => undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,6 +94,7 @@ function QueueSearchDialog({
       }
       onMatchedRef.current(match);
     };
+    deliverMatchRef.current = deliverMatch;
 
     const syncClockFromWaited = (serverWaitedMs?: number) => {
       const now = Date.now();
@@ -209,14 +211,17 @@ function QueueSearchDialog({
           : 'Searching for an online opponent (up to 10s)...';
 
   const handleAcceptBot = async () => {
+    if (matchedDeliveredRef.current) return;
     setBotAccepted(true);
     setError(null);
     try {
       const res = await apiClient.acceptBotMatch();
-      onMatched(res.match);
+      deliverMatchRef.current(res.match);
     } catch (err) {
-      setBotAccepted(false);
-      setError(err instanceof Error ? err.message : 'Could not start bot match.');
+      if (!matchedDeliveredRef.current) {
+        setBotAccepted(false);
+        setError(err instanceof Error ? err.message : 'Could not start bot match.');
+      }
     }
   };
 
@@ -349,10 +354,11 @@ type FriendDuelModalProps = {
   open: boolean;
   userId: string;
   initialJoinCode?: string | undefined;
+  initialLobbyRoomCode?: string | undefined;
   autoCreate?: boolean | undefined;
   todayPostUrl?: string | null | undefined;
   audioProfile?: AudioProfile | undefined;
-  onMatched: (match: MatchState) => void;
+  onMatched: (match: MatchState, roomCode?: string) => void;
   onRecordGhostForRoom?: ((room: FriendRoom) => void) | undefined;
   onClose: () => void;
   onHome?: (() => void) | undefined;
@@ -361,6 +367,7 @@ type FriendDuelModalProps = {
 function FriendDuelDialogBody({
   userId,
   initialJoinCode,
+  initialLobbyRoomCode,
   autoCreate = false,
   todayPostUrl,
   audioProfile = 'thock',
@@ -371,15 +378,18 @@ function FriendDuelDialogBody({
 }: {
   userId: string;
   initialJoinCode?: string | undefined;
+  initialLobbyRoomCode?: string | undefined;
   autoCreate?: boolean | undefined;
   todayPostUrl?: string | null | undefined;
   audioProfile?: AudioProfile | undefined;
-  onMatched: (match: MatchState) => void;
+  onMatched: (match: MatchState, roomCode?: string) => void;
   onRecordGhostForRoom?: ((room: FriendRoom) => void) | undefined;
   onClose: () => void;
   onHome?: (() => void) | undefined;
 }) {
-  const [tab, setTab] = useState<'create' | 'join'>(initialJoinCode ? 'join' : 'create');
+  const [tab, setTab] = useState<'create' | 'join'>(
+    initialLobbyRoomCode ? 'create' : initialJoinCode ? 'join' : 'create'
+  );
   const [sequenceMode, setSequenceMode] = useState<SequenceMode>('classic');
   const [seriesFormat, setSeriesFormat] = useState<3 | 5>(3);
   const [introId, setIntroId] = useState(FRIEND_INTRO_TAUNTS[0]?.id ?? '');
@@ -387,12 +397,52 @@ function FriendDuelDialogBody({
   const [customNote, setCustomNote] = useState('');
   const [room, setRoom] = useState<FriendRoom | null>(null);
   const [joinCode, setJoinCode] = useState((initialJoinCode ?? '').toUpperCase());
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() =>
+    Boolean(initialLobbyRoomCode || (autoCreate && !initialJoinCode))
+  );
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const isLiveServer = apiClient.isLiveMultiplayerActive();
   const [offlineHintCode, setOfflineHintCode] = useState<string | null>(null);
   const showOfflineHint = Boolean(room && !isLiveServer && offlineHintCode === room.code);
   const matchedDoneRef = useRef(false);
+  const autoCreateFiredRef = useRef(false);
+  const onMatchedRef = useRef(onMatched);
+  const audioProfileRef = useRef(audioProfile);
+
+  useEffect(() => {
+    onMatchedRef.current = onMatched;
+    audioProfileRef.current = audioProfile;
+  }, [onMatched, audioProfile]);
+
+  useEffect(() => {
+    if (!initialLobbyRoomCode) return;
+    let active = true;
+    void apiClient
+      .getRoomStatus(initialLobbyRoomCode)
+      .then((res) => {
+        if (!active) return;
+        if (res.match && !matchedDoneRef.current) {
+          matchedDoneRef.current = true;
+          onMatchedRef.current(res.match, initialLobbyRoomCode);
+          return;
+        }
+        if (res.room) {
+          setRoom(res.room);
+        } else {
+          setError('Live room expired or not found — create a new one below.');
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load lobby');
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialLobbyRoomCode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -414,14 +464,10 @@ function FriendDuelDialogBody({
     const timer = window.setTimeout(() => setOfflineHintCode(code), 5000);
     return () => window.clearTimeout(timer);
   }, [room]);
-  const [error, setError] = useState<string | null>(null);
-  const autoCreateFiredRef = useRef(false);
 
   useEffect(() => {
     if (!autoCreate || initialJoinCode || autoCreateFiredRef.current) return;
     autoCreateFiredRef.current = true;
-    setBusy(true);
-    setError(null);
     const tauntCheck = sanitizeFriendTauntConfig({
       introId: FRIEND_INTRO_TAUNTS[0]?.id ?? null,
       winId: FRIEND_WIN_TAUNTS[0]?.id ?? null,
@@ -438,13 +484,6 @@ function FriendDuelDialogBody({
       .finally(() => setBusy(false));
   }, [autoCreate, initialJoinCode]);
 
-  const onMatchedRef = useRef(onMatched);
-  const audioProfileRef = useRef(audioProfile);
-  useEffect(() => {
-    onMatchedRef.current = onMatched;
-    audioProfileRef.current = audioProfile;
-  }, [onMatched, audioProfile]);
-
   useEffect(() => {
     if (!room) return;
     let active = true;
@@ -459,7 +498,7 @@ function FriendDuelDialogBody({
       } else {
         stopMatchFoundTitleFlash();
       }
-      onMatchedRef.current(m);
+      onMatchedRef.current(m, room.code);
     };
 
     const unsubWs = apiClient.subscribeRoom(room.code, {
@@ -470,8 +509,12 @@ function FriendDuelDialogBody({
       void apiClient
         .getRoomStatus(room.code)
         .then((res) => {
+          if (!active || matchedDoneRef.current) return;
           if (res.match) {
             handleMatched(res.match);
+          } else if (!res.room) {
+            setRoom(null);
+            setError('Room expired (15m limit) — create a new invite link.');
           }
         })
         .catch(() => undefined);
@@ -523,6 +566,7 @@ function FriendDuelDialogBody({
 
   const handleJoin = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (matchedDoneRef.current) return;
     const cleaned = joinCode.trim().toUpperCase();
     if (cleaned.length !== FRIEND_ROOM_CONFIG.codeLength) {
       setError(`Enter a ${FRIEND_ROOM_CONFIG.codeLength}-character room code.`);
@@ -535,7 +579,9 @@ function FriendDuelDialogBody({
         document.activeElement.blur();
       }
       const res = await apiClient.joinRoom(cleaned);
-      onMatched(res.match);
+      if (matchedDoneRef.current) return;
+      matchedDoneRef.current = true;
+      onMatched(res.match, cleaned);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to join room');
     } finally {
@@ -630,6 +676,10 @@ function FriendDuelDialogBody({
             <button
               type="button"
               onClick={() => {
+                if (room && !matchedDoneRef.current) {
+                  void apiClient.leaveRoom(room.code).catch(() => undefined);
+                  setRoom(null);
+                }
                 setTab('join');
                 setError(null);
               }}
@@ -656,13 +706,17 @@ function FriendDuelDialogBody({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const payload = buildFriendRoomSharePayload({
                         code: room.code,
                         inviteUrl: buildOpenGameInviteLink(room.code),
                         todayPostUrl,
                       });
-                      void copyTextToClipboard(payload.copyLink);
+                      const ok = await copyTextToClipboard(payload.copyLink);
+                      if (!ok) {
+                        showToast('Could not copy automatically — use Share Link or copy the code.');
+                        return;
+                      }
                       setCopied(true);
                       showToast('Invite link & code copied!');
                       setTimeout(() => setCopied(false), 1800);
@@ -688,13 +742,24 @@ function FriendDuelDialogBody({
                             text: payload.text,
                             url: payload.url,
                           })
-                          .catch(() => {
-                            void copyTextToClipboard(payload.copyLink);
-                            showToast('Invite link & code copied!');
+                          .catch((err) => {
+                            if (err instanceof DOMException && err.name === 'AbortError') return;
+                            void copyTextToClipboard(payload.copyLink).then((ok) => {
+                              showToast(
+                                ok
+                                  ? 'Invite link & code copied!'
+                                  : 'Share cancelled — copy the room code manually.'
+                              );
+                            });
                           });
                       } else {
-                        void copyTextToClipboard(payload.copyLink);
-                        showToast('Invite link & code copied!');
+                        void copyTextToClipboard(payload.copyLink).then((ok) => {
+                          showToast(
+                            ok
+                              ? 'Invite link & code copied!'
+                              : 'Could not copy automatically — share code ' + room.code
+                          );
+                        });
                       }
                     }}
                     className="btn btn-primary"
@@ -836,6 +901,7 @@ export function FriendDuelModal({
   open,
   userId,
   initialJoinCode,
+  initialLobbyRoomCode,
   autoCreate,
   todayPostUrl,
   audioProfile,
@@ -847,9 +913,10 @@ export function FriendDuelModal({
   if (!open) return null;
   return (
     <FriendDuelDialogBody
-      key={`${initialJoinCode ?? 'friend-dialog'}:${autoCreate ? 'auto' : 'manual'}`}
+      key={`${initialLobbyRoomCode ?? initialJoinCode ?? 'friend-dialog'}:${autoCreate ? 'auto' : 'manual'}`}
       userId={userId}
       initialJoinCode={initialJoinCode}
+      initialLobbyRoomCode={initialLobbyRoomCode}
       autoCreate={autoCreate}
       todayPostUrl={todayPostUrl}
       audioProfile={audioProfile}

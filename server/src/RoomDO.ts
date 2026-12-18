@@ -103,7 +103,8 @@ export class RoomDO extends DurableObject<Env> {
     }
 
     if (parsed.type === 'auth') {
-      const claims = await verifyPlayerToken(parsed.token, this.env, this.lastWsUrl);
+      const authUrl = this.lastWsUrl ?? (await this.ctx.storage.get<string>('lastWsUrl'));
+      const claims = await verifyPlayerToken(parsed.token, this.env, authUrl);
       if (!claims) {
         ws.close(1008, 'unauthorized');
         return;
@@ -141,7 +142,9 @@ export class RoomDO extends DurableObject<Env> {
     const url = new URL(request.url);
 
     if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
-      this.lastWsUrl = request.url;
+      const wsUrl = request.headers.get('X-Forwarded-Url') ?? request.url;
+      this.lastWsUrl = wsUrl;
+      await this.ctx.storage.put('lastWsUrl', wsUrl);
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
       this.ctx.acceptWebSocket(server);
@@ -174,6 +177,7 @@ export class RoomDO extends DurableObject<Env> {
         createdAt: now,
         expiresAt,
         ...(parsed.data.taunts ? { taunts: parsed.data.taunts } : {}),
+        ...(parsed.data.customRule ? { customRule: parsed.data.customRule } : {}),
       };
       await this.ctx.storage.put('room', room);
       await this.ctx.storage.setAlarm(expiresAt);
@@ -305,6 +309,7 @@ export class RoomDO extends DurableObject<Env> {
           sequenceMode: room.sequenceMode,
           seriesFormat: room.seriesFormat,
           taunts: room.taunts,
+          ...(room.customRule ? { customRule: room.customRule } : {}),
         };
         const matchStub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
         const mRes = await matchStub.fetch('http://do/init', {

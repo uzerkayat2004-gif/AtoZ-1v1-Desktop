@@ -1,4 +1,5 @@
 import type {
+  CustomChallengeRuleSnapshot,
   FriendRoom,
   FriendTauntConfig,
   MatchEmote,
@@ -34,6 +35,7 @@ export type RoomInitPayload = {
   sequenceMode: SequenceMode;
   seriesFormat: 3 | 5;
   taunts?: FriendTauntConfig | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
 };
 
 export type MatchInitPayload = {
@@ -45,6 +47,7 @@ export type MatchInitPayload = {
   sequenceMode?: SequenceMode | undefined;
   seriesFormat?: SeriesFormat | undefined;
   taunts?: FriendTauntConfig | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
   startImmediately?: boolean | undefined;
   awayBy?: Record<string, boolean> | undefined;
 };

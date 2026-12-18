@@ -420,6 +420,23 @@ export class MatchmakerDO extends DurableObject<Env> {
       if (!parsed.ok) return internalJson({ error: parsed.error }, parsed.status);
 
       const callerId = request.headers.get('X-Verified-User') ?? '';
+      const alreadyMatched = this.matched.get(callerId);
+      if (alreadyMatched && alreadyMatched.expiresAt > Date.now()) {
+        const stub = this.env.MATCH.get(this.env.MATCH.idFromName(alreadyMatched.matchId));
+        const res = await stub.fetch('http://do/state', {
+          headers: { 'X-Verified-User': callerId },
+        });
+        if (res.ok) {
+          const { match: existingMatch } = (await res.json()) as { match: MatchState };
+          if (existingMatch.status !== 'finished' && existingMatch.status !== 'cancelled') {
+            this.waiters.delete(callerId);
+            this.matched.delete(callerId);
+            await this.persist();
+            return internalJson({ match: existingMatch });
+          }
+        }
+      }
+
       const waiter = this.waiters.get(callerId);
       const queue = waiter?.queue ?? (parsed.data.queue === 'duel-daily' ? 'duel-daily' : 'ranked');
       const participant = waiter?.participant ?? parsed.data.participant;

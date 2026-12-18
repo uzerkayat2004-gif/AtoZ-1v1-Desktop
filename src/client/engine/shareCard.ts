@@ -3,6 +3,7 @@ import { formatPlacementLabel, getTierInfo, isPlaced } from '../../shared/elo';
 import { ALPHABET } from '../../shared/sequences';
 import { getFlagRawSvg } from '../components/flagUtils';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { getCanonicalPublicHostLabel } from './opengameBridge';
 import { formatMs } from './typingEngine';
 
 export { copyTextToClipboard };
@@ -652,9 +653,7 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
 
   const footerLink = params.postUrl
     ? params.postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 58)
-    : typeof window !== 'undefined' && window.location.host
-      ? window.location.host
-      : 'atoz-1v1.streamlaughs.workers.dev';
+    : getCanonicalPublicHostLabel();
   ctx.textAlign = 'left';
   ctx.fillStyle = inkMuted;
   ctx.font = '800 22px "Outfit", system-ui, sans-serif';
@@ -671,7 +670,15 @@ export async function renderShareCardBlob(params: ShareCardParams): Promise<Blob
 }
 
 export function formatShareTextFallback(params: ShareCardParams): string {
-  const timePart = params.timeMs !== null ? ` ${formatMs(params.timeMs)}` : '';
+  const isLetters = params.scoreUnit === 'letters';
+  const count = params.lettersCount ?? (isLetters ? params.timeMs : null);
+  const timePart = isLetters
+    ? count !== null
+      ? ` ${count} letters`
+      : ''
+    : params.timeMs !== null
+      ? ` ${formatMs(params.timeMs)}`
+      : '';
   const rankPart =
     params.rankToday !== null && params.rankToday !== undefined ? ` | #${params.rankToday} today` : '';
   const eloPart =
@@ -702,10 +709,10 @@ export async function copyShareCardOrText(
   }
 
   const text = formatShareTextFallback(params);
-  try {
-    await navigator.clipboard.writeText(text);
-    return { mode: 'text', message: `Copied text: ${text}`, blob };
-  } catch {
-    return { mode: 'text', message: text, blob };
-  }
+  const copied = await copyTextToClipboard(text);
+  return {
+    mode: 'text',
+    message: copied ? `Copied text: ${text}` : text,
+    blob,
+  };
 }

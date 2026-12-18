@@ -5,7 +5,7 @@ compatibility_date = "2025-11-01"
 [vars]
 # Exact comma-separated browser origins allowed to call HTTP APIs and open WebSockets.
 # Exact published OpenGame origin plus localhost dev (never use wildcard `*.opengame.gg`).
-ALLOWED_ORIGINS = "https://f83yfjwnjg48.opengame.gg,http://localhost:5173"
+ALLOWED_ORIGINS = "https://f83yfjwnjg48.opengame.gg,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,http://localhost:4590,http://127.0.0.1:4590,http://localhost:4591,http://127.0.0.1:4591"
 
 [durable_objects]
 bindings = [

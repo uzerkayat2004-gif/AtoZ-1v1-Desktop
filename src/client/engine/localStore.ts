@@ -873,10 +873,11 @@ function evaluateRunKeyLog(params: {
   mistakeStunMs?: number | undefined;
 }): NormalizedKeyLogResult {
   const nowMs = params.nowMs ?? nowSyncedMs();
+  const fallbackWindowMs = Math.max(60_000, (params.limitMs ?? 120_000) + 5_000);
   const startedAtMs =
     params.startedAtMs && params.startedAtMs <= nowMs
       ? params.startedAtMs
-      : Math.max(0, nowMs - 60_000);
+      : Math.max(0, nowMs - fallbackWindowMs);
   const input: KeyLogValidationInput = {
     keyLog: params.keyLog,
     expectedLength: params.expectedLength,
@@ -1772,13 +1773,19 @@ export const localStore = {
 
     const prevSolo = state.soloDailyByDay[dayKey];
     const ghosts: GhostRun[] = [];
-    if (isSprint && state.profile.sprintPbMs && state.profile.pbOffsetsMs) {
+    const sprintPbOffsets =
+      isSprint && state.profile.sprintPbMs
+        ? state.profile.pbOffsetsMs && state.profile.pbOffsetsMs.length === GAME_CONFIG.alphabetLength
+          ? state.profile.pbOffsetsMs
+          : buildBotGhostOffsets(state.profile.sprintPbMs, GAME_CONFIG.alphabetLength)
+        : null;
+    if (isSprint && state.profile.sprintPbMs && sprintPbOffsets) {
       ghosts.push({
         userId: state.profile.userId,
         username: `${state.profile.username} (PB)`,
         avatarUrl: null,
         totalMs: state.profile.sprintPbMs,
-        offsetsMs: state.profile.pbOffsetsMs,
+        offsetsMs: sprintPbOffsets,
         isOwnPb: true,
       });
     } else if (!isSprint && prevSolo) {
@@ -1905,6 +1912,7 @@ export const localStore = {
         : effectiveTimeMs
       : null;
     const isPractice = Boolean(body.practiceGuideUsed);
+    const hadDailyBefore = body.mode !== 'sprint' && Boolean(state.soloDailyByDay[dayKey]);
 
     let isNewPb = false;
     let improvedToday = false;
@@ -2007,7 +2015,10 @@ export const localStore = {
             (state.profile.sprintPbMs === null || sprintCandidateMs < state.profile.sprintPbMs)
           ) {
             state.profile.sprintPbMs = sprintCandidateMs;
-            if (sequence.length === GAME_CONFIG.alphabetLength) {
+            if (
+              race?.ruleId === 'solo:classic-sprint' ||
+              race?.ruleId === 'solo:beat-the-clock'
+            ) {
               state.profile.pbOffsetsMs = offsets;
             }
           }
@@ -2081,7 +2092,7 @@ export const localStore = {
       reachedIndex: validation.reachedIndex,
       totalLetters: sequence.length,
       accuracyPct: validation.accuracyPct,
-      isOfficialFirstFinish: !isPractice && passed,
+      isOfficialFirstFinish: !isPractice && passed && !hadDailyBefore,
       isPractice,
       isNewPb,
       rank: targetBoard.currentUserRow?.rank ?? null,
@@ -2212,6 +2223,7 @@ export const localStore = {
       matchId: null,
       createdAt: Date.now(),
       taunts: body.taunts,
+      ...(body.customRule ? { customRule: body.customRule } : {}),
     };
     localFriendRooms.set(code, room);
     const storedRooms = { ...(state.friendRooms ?? {}), [code]: room };
@@ -2425,7 +2437,9 @@ export const localStore = {
       hitTieCap
     ) {
       match.status = 'finished';
-      match.winnerUserId = myWins >= oppWins ? selfId : opp.userId;
+      match.winnerUserId =
+        myWins > oppWins ? selfId : oppWins > myWins ? opp.userId : null;
+      match.rematchDeadlineAt = nowSyncedMs() + LIVE_MATCH_CONFIG.rematchWindowMs;
       pendingMatchId = null;
 
       if (match.mode === 'duel-daily') {
@@ -2566,14 +2580,58 @@ export const localStore = {
     return { match: cloneMatchSnapshot(match), serverNow: nowSyncedMs() };
   },
 
+  async leaveRoom(code: string): Promise<{ ok: boolean }> {
+    const clean = normalizeChallengeJoinCode(code);
+    const localRoom = localFriendRooms.get(clean);
+    if (!localRoom?.matchId) {
+      localFriendRooms.delete(clean);
+    }
+    const state = loadPersistedState();
+    if (state.friendRooms?.[clean] && !state.friendRooms[clean]?.matchId) {
+      const nextRooms = { ...state.friendRooms };
+      delete nextRooms[clean];
+      state.friendRooms = nextRooms;
+      savePersistedState(state);
+    }
+    return { ok: true };
+  },
+
   async forfeitMatch(matchId: string): Promise<{ match: MatchState }> {
     const match = activeMatches.get(matchId);
     if (!match) throw new Error('Match session expired.');
     const selfId = resolveCurrentPlayerId();
-    const oppId = match.playerIds.find((id) => id !== selfId) ?? match.players[1]!.userId;
-    match.status = 'finished';
-    match.winnerUserId = oppId;
-    match.reason = 'Forfeited';
+    const opp = match.players.find((p) => p.userId !== selfId) ?? match.players[1]!;
+    if (match.status === 'ready-check') {
+      match.status = 'cancelled';
+      match.winnerUserId = null;
+      match.reason = 'Cancelled during ready check';
+    } else if (match.status !== 'finished' && match.status !== 'cancelled') {
+      const now = nowSyncedMs();
+      match.status = 'finished';
+      match.winnerUserId = opp.userId;
+      match.reason = 'Forfeited';
+      match.rematchDeadlineAt = now + LIVE_MATCH_CONFIG.rematchWindowMs;
+      if (match.mode === 'ranked' && !match.unrankedBotFallback) {
+        const state = loadPersistedState();
+        const beforeRating = state.profile.rating;
+        const eloCalc = calculateRankedEloOutcome({
+          playerElo: beforeRating,
+          opponentElo: opp.rating,
+          won: false,
+          matchesPlayed: state.profile.rankedWins + state.profile.rankedLosses,
+          isSweepWin: false,
+          currentWinStreak: state.profile.rankedWinStreak,
+          isBot: opp.isBot,
+        });
+        const afterRating = Math.max(100, eloCalc.afterElo);
+        state.profile.rating = afterRating;
+        recordEloProgress(state.profile, match.dayKey, afterRating - beforeRating, afterRating);
+        state.profile.rankedLosses += 1;
+        state.profile.rankedWinStreak = 0;
+        state.profile.lastRankedAt = now;
+        savePersistedState(state);
+      }
+    }
     pendingMatchId = null;
     return { match: cloneMatchSnapshot(match) };
   },
@@ -3426,8 +3484,7 @@ export const localStore = {
     const validTimes = session.roundResults
       .map((r) => r.playerTimeMs)
       .filter((t): t is number => t !== null);
-    const bestSplitMs =
-      validTimes.length > 0 ? Math.min(...validTimes) : session.limitMs;
+    const bestSplitMs = validTimes.length > 0 ? Math.min(...validTimes) : 0;
     const avgAccuracyPct = Math.round(
       session.roundResults.reduce((s, r) => s + r.playerAccuracyPct, 0) /
         Math.max(1, session.roundResults.length)
@@ -3519,12 +3576,15 @@ export const localStore = {
       clickOnly: Boolean(twist.clickOnly || twist.mirrored),
       inputMode: body.inputMode,
       suddenDeath: twist.suddenDeath,
+      limitMs: race?.limitMs ?? twist.limitMs,
       falseStarted: body.falseStarted,
       timedOut: Boolean(body.timedOut),
       startedAtMs: race?.startedAt ?? null,
     });
     const completed = !sdEval.suddenDeathDied && val.completed;
-    const passed = val.accepted && completed;
+    const twistLimitMs = race?.limitMs ?? twist.limitMs;
+    const withinLimit = val.timeMs !== null && val.timeMs <= twistLimitMs;
+    const passed = val.accepted && completed && withinLimit;
     const timeMs = passed ? val.timeMs : null;
     const isPractice = Boolean(body.practiceGuideUsed);
     const bossTargetMs = race?.bossTargetMs ?? twist.defaultBossMs;
@@ -3542,9 +3602,10 @@ export const localStore = {
       accumulateLetterStats(state.profile, seq, body.keyLog);
       state.profile.recentTimes = [...state.profile.recentTimes.slice(-9), timeMs];
       const prev = state.twistByDay[dk];
-      if (!prev || timeMs < prev.timeMs) {
+      const firstBossWinToday = beatBoss && !prev?.beatBoss;
+      if (!prev || timeMs < prev.timeMs || (beatBoss && !prev.beatBoss)) {
         state.twistByDay[dk] = {
-          timeMs,
+          timeMs: prev ? Math.min(prev.timeMs, timeMs) : timeMs,
           beatBoss: Boolean(prev?.beatBoss || beatBoss),
         };
       }
@@ -3572,7 +3633,7 @@ export const localStore = {
         state.profile.lastTwistStreakDay = dk;
       }
       advanceDailyStreakWithFreeze(state.profile, dk);
-      if (beatBoss) {
+      if (firstBossWinToday) {
         state.profile.bossesBeaten = (state.profile.bossesBeaten ?? 0) + 1;
         const badges = new Set(state.profile.bossBadges ?? []);
         badges.add(boss.id);
@@ -3631,11 +3692,25 @@ export const localStore = {
     letterCount?: number;
   }): Promise<{ ok: true; room: FriendRoom; ghost: GhostRun }> {
     const state = loadPersistedState();
-    const clean = normalizeChallengeJoinCode(body.code);
-    const room =
+    const clean = normalizeChallengeJoinCode(body.code).slice(0, FRIEND_ROOM_CONFIG.codeLength);
+    const room: FriendRoom =
       localFriendRooms.get(clean) ??
-      state.friendRooms?.[clean] ??
-      (await localStore.createRoom({ sequenceMode: 'classic', seriesFormat: 3 }));
+      state.friendRooms?.[clean] ?? {
+        code: clean || generateChallengeJoinCode().slice(0, FRIEND_ROOM_CONFIG.codeLength),
+        host: {
+          userId: state.profile.userId,
+          username: state.profile.username,
+          avatarUrl: null,
+          countryCode: state.profile.countryCode,
+          rating: state.profile.rating,
+          isBot: false,
+        },
+        sequenceMode: 'classic',
+        seriesFormat: 3,
+        matchId: null,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + FRIEND_ROOM_CONFIG.ttlSec * 1000,
+      };
     const ghost: GhostRun = {
       userId: state.profile.userId,
       username: state.profile.username,
@@ -3788,7 +3863,11 @@ export const localStore = {
       : rawVal;
     const isPractice = Boolean(body.practiceGuideUsed) || Boolean(race?.isPracticeVariant);
     const targetMs = race?.gremlinTargetMs ?? computeGremlinTargetMs(pranks, [], dk);
-    const passed = val.valid && val.completed;
+    const passed =
+      val.valid &&
+      val.completed &&
+      val.totalTimeMs !== null &&
+      val.totalTimeMs <= TROLL_LIMIT_MS;
     const finalTimeMs = passed ? val.totalTimeMs : null;
     const beatGremlin = !isPractice && passed && finalTimeMs !== null && finalTimeMs < targetMs;
 
@@ -3796,9 +3875,10 @@ export const localStore = {
       accumulateLetterStats(state.profile, seq, body.keyLog);
       state.profile.recentTimes = [...state.profile.recentTimes.slice(-9), finalTimeMs];
       const prev = state.trollByDay[dk];
-      if (!prev || finalTimeMs < prev.timeMs) {
+      const firstGremlinWinToday = beatGremlin && !prev?.beatGremlin;
+      if (!prev || finalTimeMs < prev.timeMs || (beatGremlin && !prev.beatGremlin)) {
         state.trollByDay[dk] = {
-          timeMs: finalTimeMs,
+          timeMs: prev ? Math.min(prev.timeMs, finalTimeMs) : finalTimeMs,
           beatGremlin: Boolean(prev?.beatGremlin || beatGremlin),
         };
       }
@@ -3814,7 +3894,7 @@ export const localStore = {
         state.profile.lastTrollStreakDay = dk;
       }
       advanceDailyStreakWithFreeze(state.profile, dk);
-      if (beatGremlin) {
+      if (firstGremlinWinToday) {
         state.profile.gremlinsSlain = (state.profile.gremlinsSlain ?? 0) + 1;
         state.profile.gremlinBadgeUnlocked = true;
         recordLocalHumanWin(state, dk);
@@ -4265,6 +4345,7 @@ export const localStore = {
     inputMode?: 'keyboard' | 'pointer' | 'mixed';
   }): Promise<{
     accepted: boolean;
+    reason?: string | undefined;
     isHostSetup: true;
     isDraftSetup: true;
     timeMs: number | null;
@@ -4299,6 +4380,7 @@ export const localStore = {
         clickOnly: race.clickOnly,
         inputMode: body.inputMode,
         suddenDeath: race.suddenDeath,
+        limitMs: race.limitMs,
         falseStarted: body.falseStarted,
         timedOut: Boolean(body.timedOut),
         startedAtMs: race.startedAt,
@@ -4327,6 +4409,7 @@ export const localStore = {
 
       return {
         accepted: val.accepted,
+        reason: val.reason,
         isHostSetup: true,
         isDraftSetup: true,
         timeMs,
@@ -4689,6 +4772,7 @@ export const localStore = {
     deferHostLock?: boolean | undefined;
   }): Promise<{
     accepted: boolean;
+    reason?: string | undefined;
     isHostSetup: boolean;
     isHostReplay?: boolean | undefined;
     hostReclaimedCrown?: boolean | undefined;
@@ -4730,6 +4814,7 @@ export const localStore = {
         clickOnly: race.clickOnly,
         inputMode: body.inputMode,
         suddenDeath: race.suddenDeath,
+        limitMs: race.limitMs,
         falseStarted: body.falseStarted,
         timedOut: Boolean(body.timedOut),
         startedAtMs: race.startedAt,
@@ -4761,6 +4846,7 @@ export const localStore = {
             : undefined;
         return {
           accepted: val.accepted,
+          reason: val.reason,
           isHostSetup: true,
           timeMs,
           completed,
@@ -4853,6 +4939,7 @@ export const localStore = {
       }
       return {
         accepted: val.accepted,
+        reason: val.reason,
         isHostSetup: race.isHostSetup,
         isHostReplay,
         hostReclaimedCrown,
@@ -5006,7 +5093,19 @@ export const localStore = {
       sequenceMode: 'classic',
       seriesFormat: 3,
       taunts: challenge.taunts,
+      customRule: {
+        challengeId: challenge.id,
+        ruleLabel: challenge.ruleLabel,
+        sequence: challenge.sequence,
+        limitMs: challenge.limitMs,
+        clickOnly: challenge.clickOnly,
+        suddenDeath: challenge.suddenDeath,
+        blackoutImmediate: challenge.blackoutImmediate,
+        mirrored: challenge.mirrored,
+      },
     });
+    challenge.liveRoomCode = room.code;
+    savePersistedState(state);
     return {
       roomCode: room.code,
       view: buildCustomChallengeView({

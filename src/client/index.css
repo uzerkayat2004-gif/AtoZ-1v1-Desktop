@@ -6,7 +6,7 @@
   font-style: normal;
   font-weight: 400 800;
   font-display: swap;
-  src: url("/fonts/outfit-latin.woff2") format("woff2");
+  src: url("./fonts/outfit-latin.woff2") format("woff2");
 }
 
 @font-face {
@@ -14,7 +14,7 @@
   font-style: normal;
   font-weight: 500 800;
   font-display: swap;
-  src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+  src: url("./fonts/geist-mono-latin.woff2") format("woff2");
 }
 
 /*

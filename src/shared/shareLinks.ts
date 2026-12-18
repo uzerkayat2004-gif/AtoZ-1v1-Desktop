@@ -22,13 +22,47 @@ export function isValidChallengeJoinCode(raw: string | null | undefined): boolea
   return clean.length === CHALLENGE_JOIN_CODE_LENGTH && /^[A-Z0-9]{6}$/.test(clean);
 }
 
+export const BEAT_JOIN_CODE_LENGTH = 8;
+
+export function normalizeBeatJoinCode(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, BEAT_JOIN_CODE_LENGTH);
+}
+
+export function isValidBeatJoinCode(raw: string | null | undefined): boolean {
+  const clean = normalizeBeatJoinCode(raw);
+  return clean.length === BEAT_JOIN_CODE_LENGTH && /^BT[A-Z0-9]{6}$/.test(clean);
+}
+
+export function generateBeatJoinCode(): string {
+  const chars = CHALLENGE_JOIN_CODE_ALPHABET;
+  let out = 'BT';
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (a: Uint32Array) => Uint32Array } }).crypto;
+  if (cryptoObj?.getRandomValues) {
+    const buf = new Uint32Array(6);
+    cryptoObj.getRandomValues(buf);
+    for (let i = 0; i < 6; i++) {
+      out += chars[buf[i]! % chars.length]!;
+    }
+    return out;
+  }
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)]!;
+  }
+  return out;
+}
+
 /**
- * Separates 5-char Friend Room codes from 6-char Custom Challenge join codes
- * carried over a single `?join=` / `og.invite.code` channel.
+ * Separates 5-char Friend Room codes, 6-char Custom Challenge join codes, and
+ * 8-char (`BT...`) Beat-My-Time codes carried over a single `?join=` / `og.invite.code` channel.
  */
 export function classifyJoinOrRoomToken(raw: string | null | undefined): {
   roomCode?: string | undefined;
   challengeCode?: string | undefined;
+  beatCode?: string | undefined;
 } {
   if (!raw) return {};
   const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -37,6 +71,9 @@ export function classifyJoinOrRoomToken(raw: string | null | undefined): {
   }
   if (cleaned.length === CHALLENGE_JOIN_CODE_LENGTH && isValidChallengeJoinCode(cleaned)) {
     return { challengeCode: normalizeChallengeJoinCode(cleaned) };
+  }
+  if (cleaned.length === BEAT_JOIN_CODE_LENGTH && isValidBeatJoinCode(cleaned)) {
+    return { beatCode: cleaned };
   }
   return {};
 }
@@ -48,10 +85,12 @@ export function classifyJoinOrRoomToken(raw: string | null | undefined): {
 export function parseOpenGameQueryTokens(search: string | null | undefined): {
   roomCode?: string | undefined;
   challengeId?: string | undefined;
+  beatCode?: string | undefined;
   beatToken?: string | undefined;
 } {
   let roomCode: string | undefined;
   let challengeId: string | undefined;
+  let beatCode: string | undefined;
   let beatToken: string | undefined;
   try {
     if (search) {
@@ -59,6 +98,7 @@ export function parseOpenGameQueryTokens(search: string | null | undefined): {
       const classified = classifyJoinOrRoomToken(sp.get('join') ?? sp.get('room'));
       if (classified.roomCode) roomCode = classified.roomCode;
       if (classified.challengeCode) challengeId = classified.challengeCode;
+      if (classified.beatCode) beatCode = classified.beatCode;
       const qChal = sp.get('challenge')?.trim();
       if (qChal) challengeId = qChal;
       const qBeat = sp.get('beat');
@@ -67,7 +107,7 @@ export function parseOpenGameQueryTokens(search: string | null | undefined): {
   } catch {
     // ignore malformed query strings
   }
-  return { roomCode, challengeId, beatToken };
+  return { roomCode, challengeId, beatCode, beatToken };
 }
 
 export function generateChallengeJoinCode(seed?: string): string {

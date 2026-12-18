@@ -31,7 +31,6 @@ import { analyzeKeyLogHeatmap } from '../../shared/ghosts';
 import { computeDuelSeriesLeaderboardScore } from '../../shared/scoring';
 import { ALPHABET } from '../../shared/sequences';
 import { pickRandomRespectTaunt } from '../../shared/taunts';
-import { copyTextToClipboard } from '../engine/shareCard';
 import type {
   AudioProfile,
   CupFinishMatchResponse,
@@ -63,7 +62,11 @@ import type { ShareImageCardSpec } from '../utils/shareImage';
 import { ShareCardModal } from '../components/ShareCardModal';
 import { TierBadge } from '../components/TierBadge';
 import { apiClient, getServerNowMs } from '../engine/apiClient';
-import { buildOpenGameInviteLink } from '../engine/opengameBridge';
+import {
+  buildOpenGameInviteLink,
+  getCanonicalPublicOrigin,
+} from '../engine/opengameBridge';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   copyShareCardOrText,
   renderShareCardBlob,
@@ -154,7 +157,9 @@ export type FriendGhostResultPayload = {
   code: string;
   mode: 'race' | 'record';
   sequenceMode?: SequenceMode | undefined;
+  friendUserId?: string | undefined;
   friendName: string;
+  friendAvatarUrl?: string | null | undefined;
   friendGhost: GhostRun | null;
   timeMs: number | null;
   won: boolean | null;
@@ -186,6 +191,7 @@ type ResultViewProps = {
   onResultPostedToday?: (() => void) | undefined;
   onRematchReady?: ((newMatch: MatchState) => void) | undefined;
   onOpenCustomChallenge?: ((view: CustomChallengeView) => void) | undefined;
+  sessionBestHostSetupGhost?: CustomChallengeRecordedGhost | null | undefined;
   sessionBestDraftGhost?: CustomChallengeRecordedGhost | null | undefined;
   onConfirmDraftGhost?: ((ghost: CustomChallengeRecordedGhost) => void) | undefined;
   onConfirmExistingHostGhost?: ((challengeId: string, ghost: CustomChallengeRecordedGhost) => Promise<void> | void) | undefined;
@@ -366,12 +372,7 @@ function buildResultEmojiPayload(params: {
 }): { rows: [string, string]; shareText: string } | undefined {
   if (!params.sequence?.length || !params.keyLog?.length) return undefined;
   const grid = buildWordleEmojiGrid({ sequence: params.sequence, keyLog: params.keyLog });
-  const liveUrl =
-    typeof window !== 'undefined' &&
-    window.location?.origin &&
-    !/\.opengame\.gg$/i.test(window.location.hostname)
-      ? window.location.origin
-      : 'https://opengame.io/g/j7xcpv5222';
+  const liveUrl = getCanonicalPublicOrigin();
   return {
     rows: grid.rows,
     shareText: `${params.header}\n${params.statsLine}\n${grid.gridString}\n${liveUrl}`,
@@ -418,47 +419,62 @@ function ResultShareBox({
 }) {
   const [copiedEmoji, setCopiedEmoji] = useState(false);
   const [copiedBeatLink, setCopiedBeatLink] = useState(false);
+  const [shortBeatEntry, setShortBeatEntry] = useState<{ key: string; url: string } | null>(null);
+  const beatKey = beatChallenge
+    ? `${beatChallenge.timeMs}:${beatChallenge.name}:${beatChallenge.modeLabel}:${beatChallenge.offsetsMs.join(',')}`
+    : '';
+  const shortBeatUrl = beatChallenge && shortBeatEntry?.key === beatKey ? shortBeatEntry.url : null;
+
+  useEffect(() => {
+    if (!beatChallenge) return;
+    let cancelled = false;
+    const activeKey = beatKey;
+    void apiClient.createBeatChallenge(beatChallenge).then((res) => {
+      if (!cancelled && res?.code) {
+        setShortBeatEntry({ key: activeKey, url: buildOpenGameInviteLink(res.code) });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [beatChallenge, beatKey]);
 
   const handleCopyEmoji = async () => {
     if (!emojiGrid) return;
-    try {
-      await navigator.clipboard.writeText(emojiGrid.shareText);
+    const copied = await copyTextToClipboard(emojiGrid.shareText);
+    if (copied) {
       setCopiedEmoji(true);
       showToast('Emoji speed grid copied! Paste in WhatsApp, Discord, or X.');
       window.setTimeout(() => setCopiedEmoji(false), 2000);
-    } catch {
+    } else {
       showToast('Could not copy automatically — try Share or Download.');
     }
   };
 
   const handleCopyBeatLink = async () => {
     if (!beatChallenge) return;
-    const origin =
-      typeof window !== 'undefined' &&
-      window.location?.origin &&
-      !/\.opengame\.gg$/i.test(window.location.hostname)
-        ? window.location.origin
-        : 'https://opengame.io/g/j7xcpv5222';
-    const text = buildBeatChallengeShareText(origin, beatChallenge);
+    const text = shortBeatUrl
+      ? `⚡ Can you beat my ${formatMs(beatChallenge.timeMs)} on AtoZ 1v1 (${beatChallenge.modeLabel})? Race my live ghost right now:\n${shortBeatUrl}`
+      : buildBeatChallengeShareText(getCanonicalPublicOrigin(), beatChallenge);
     apiClient.trackFunnelEvent('beat_link_created');
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopiedBeatLink(true);
-        showToast('Ghost challenge link copied! Send it to a friend to race your live ghost.');
-        window.setTimeout(() => setCopiedBeatLink(false), 2400);
-        return;
-      }
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      setCopiedBeatLink(true);
+      showToast('Ghost challenge link copied! Send it to a friend to race your live ghost.');
+      window.setTimeout(() => setCopiedBeatLink(false), 2400);
+      return;
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
         await navigator.share({ title: 'Beat my time on AtoZ 1v1!', text });
         setCopiedBeatLink(true);
         window.setTimeout(() => setCopiedBeatLink(false), 2400);
         return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
       }
-      showToast('Could not copy automatically — try again.');
-    } catch {
-      showToast('Could not copy automatically — try again.');
     }
+    showToast('Could not copy automatically — try again.');
   };
 
   return (
@@ -532,6 +548,7 @@ export function ResultView({
   activeBeatChallenge,
   onRematchReady,
   onOpenCustomChallenge,
+  sessionBestHostSetupGhost,
   sessionBestDraftGhost,
   onConfirmDraftGhost,
   onConfirmExistingHostGhost,
@@ -1131,10 +1148,14 @@ export function ResultView({
                         ? 'Passed Target'
                         : data.overLimit
                           ? 'Over Target Limit'
-                          : 'Not Finished'
-                      : data.completed
-                        ? 'Sprint Complete'
-                        : 'Incomplete'}
+                          : !data.accepted && data.reachedIndex > 0
+                            ? 'Run Not Verified'
+                            : 'Not Finished'
+                      : !data.accepted && data.reachedIndex > 0
+                        ? 'Run Not Verified'
+                        : data.completed
+                          ? 'Sprint Complete'
+                          : 'Incomplete'}
               </div>
               <h1 className="text-xl font-extrabold text-ink">{challengeName}</h1>
             </div>
@@ -1411,8 +1432,8 @@ export function ResultView({
       timeMs: bestSplitMs > 0 ? bestSplitMs : null,
       accuracyPct: avgAccuracyPct,
       streak: viewer.streak,
-      cupWinsCount: response.isChampion ? (viewer.cupWins ?? 0) + 1 : viewer.cupWins,
-      won: response.seriesWon ?? true,
+      cupWinsCount: response.isChampion ? (viewer.cupWins ?? 0) : viewer.cupWins,
+      won: Boolean(response.seriesWon),
       selfScore: myScore,
       oppScore,
       opponent:
@@ -1664,11 +1685,15 @@ export function ResultView({
     const twistImageSpec = {
       resultKey: `twist:${dayKey}:${data.twist.id}:${data.timeMs ?? data.reachedIndex}`,
       badge: `🌀 ${challengeLabel}`,
-      headline: data.deadAtLetter
-        ? `DEAD at ${data.deadAtLetter}`
-        : data.completed && data.timeMs !== null
-          ? formatMs(data.timeMs)
-          : 'TIME UP',
+      headline: result.leftEarly
+        ? 'LEFT EARLY'
+        : data.deadAtLetter
+          ? `DEAD at ${data.deadAtLetter}`
+          : !data.accepted
+            ? 'Run Not Verified'
+            : data.completed && data.timeMs !== null
+              ? formatMs(data.timeMs)
+              : 'TIME UP',
       subheadline: data.beatBoss
         ? `Beat ${data.boss.name}`
         : data.rank !== null
@@ -1846,7 +1871,13 @@ export function ResultView({
     const trollImageSpec = {
       resultKey: `troll:${dayKey}:${trollSession.chaosVariant?.id ?? 'classic'}:${data.timeMs ?? data.reachedIndex}:${data.beatGremlin ? 1 : 0}`,
       badge: `👹 Daily Troll · ${trollSession.chaosVariant?.badge ?? 'The Gremlin'}`,
-      headline: data.completed && data.timeMs !== null ? formatMs(data.timeMs) : 'TIME UP',
+      headline: result.leftEarly
+        ? 'LEFT EARLY'
+        : !data.accepted
+          ? 'Run Not Verified'
+          : data.completed && data.timeMs !== null
+            ? formatMs(data.timeMs)
+            : 'TIME UP',
       subheadline: data.beatGremlin
         ? `Gremlin Slayer · Survived ${trollSession.pranks.length} pranks`
         : `Target ${formatMs(data.gremlinTargetMs)} · ${data.accuracyPct}% accuracy`,
@@ -2068,6 +2099,12 @@ export function ResultView({
         sessionBestDraftGhost &&
         (!proposedGhost || sessionBestDraftGhost.timeMs < proposedGhost.timeMs)
     );
+    const bestHostSetupAlt =
+      !data.isDraftSetup && data.isHostSetup ? sessionBestHostSetupGhost : null;
+    const showBestHostSetupAlt = Boolean(
+      bestHostSetupAlt &&
+        (!proposedGhost || bestHostSetupAlt.timeMs < proposedGhost.timeMs)
+    );
 
     const customImageSpec = {
       resultKey: `custom-result:${customSession.challengeId}:${data.timeMs ?? 'dnf'}:${data.beatHost ? 1 : 0}:${data.hostReclaimedCrown ? 1 : 0}`,
@@ -2076,11 +2113,15 @@ export function ResultView({
         : data.hostReclaimedCrown
           ? `👑 CROWN RECLAIMED · ${customSession.ruleLabel}`
           : `⚔️ ${customSession.ruleLabel} · Custom Challenge`,
-      headline: data.deadAtLetter
-        ? `DEAD at ${data.deadAtLetter}`
-        : data.completed && data.timeMs !== null
-          ? formatMs(data.timeMs)
-          : 'TIME UP',
+      headline: result.leftEarly
+        ? 'LEFT EARLY'
+        : data.deadAtLetter
+          ? `DEAD at ${data.deadAtLetter}`
+          : !data.accepted
+            ? 'Run Not Verified'
+            : data.completed && data.timeMs !== null
+              ? formatMs(data.timeMs)
+              : 'TIME UP',
       subheadline: data.isHostSetup
         ? data.passed
           ? `Base time preview by ${customSession.hostUsername}`
@@ -2181,14 +2222,18 @@ export function ResultView({
                   ? 'LEFT EARLY'
                   : data.deadAtLetter
                     ? `DEAD at ${data.deadAtLetter}`
-                    : data.completed && data.timeMs !== null
-                      ? formatMs(data.timeMs)
-                      : 'TIME UP'}
+                    : !data.accepted
+                      ? 'Run Not Verified'
+                      : data.completed && data.timeMs !== null
+                        ? formatMs(data.timeMs)
+                        : 'TIME UP'}
               </div>
               <div className="text-xs font-semibold text-ink-2">
                 {result.leftEarly
                   ? `Left early at ${data.reachedIndex} / ${data.totalLetters} letters — tap Play again to retry`
-                  : data.isDraftSetup
+                  : !data.accepted
+                    ? (data.reason ?? 'Anti-cheat check could not verify this run — tap Play again to retry.')
+                    : data.isDraftSetup
                     ? data.passed && data.timeMs !== null
                       ? `Base time preview (${data.accuracyPct}% acc · 0 quota used yet). Satisfied with this run, or try for faster?`
                       : `Finish within ${formatLimitSeconds(customSession.limitMs)} to set your base ghost, or go back to Create Challenge.`
@@ -2240,26 +2285,46 @@ export function ResultView({
 
             {!data.isDraftSetup &&
               data.isHostSetup &&
-              data.passed &&
-              proposedGhost &&
+              ((data.passed && proposedGhost) || (showBestHostSetupAlt && bestHostSetupAlt)) &&
               onConfirmExistingHostGhost && (
-                <button
-                  type="button"
-                  disabled={lockingHostGhost}
-                  onClick={() => {
-                    setLockingHostGhost(true);
-                    void Promise.resolve(
-                      onConfirmExistingHostGhost(customSession.challengeId, proposedGhost)
-                    ).finally(() => setLockingHostGhost(false));
-                  }}
-                  className="btn btn-primary btn-lg w-full"
-                  data-testid="confirm-existing-host-ghost-btn"
-                >
-                  <Check className="h-4 w-4" />
-                  {lockingHostGhost
-                    ? 'Opening Challenge...'
-                    : `Lock ${formatMs(proposedGhost.timeMs)} Ghost & Open Challenge`}
-                </button>
+                <div className="space-y-2">
+                  {data.passed && proposedGhost && (
+                    <button
+                      type="button"
+                      disabled={lockingHostGhost}
+                      onClick={() => {
+                        setLockingHostGhost(true);
+                        void Promise.resolve(
+                          onConfirmExistingHostGhost(customSession.challengeId, proposedGhost)
+                        ).finally(() => setLockingHostGhost(false));
+                      }}
+                      className="btn btn-primary btn-lg w-full"
+                      data-testid="confirm-existing-host-ghost-btn"
+                    >
+                      <Check className="h-4 w-4" />
+                      {lockingHostGhost
+                        ? 'Opening Challenge...'
+                        : `Lock ${formatMs(proposedGhost.timeMs)} Ghost & Open Challenge`}
+                    </button>
+                  )}
+                  {showBestHostSetupAlt && bestHostSetupAlt && (
+                    <button
+                      type="button"
+                      disabled={lockingHostGhost}
+                      onClick={() => {
+                        setLockingHostGhost(true);
+                        void Promise.resolve(
+                          onConfirmExistingHostGhost(customSession.challengeId, bestHostSetupAlt)
+                        ).finally(() => setLockingHostGhost(false));
+                      }}
+                      className="btn btn-secondary w-full text-xs"
+                      data-testid="confirm-best-existing-host-ghost-btn"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-accent" />
+                      {`Use Earlier ${formatMs(bestHostSetupAlt.timeMs)} Ghost & Open Challenge`}
+                    </button>
+                  )}
+                </div>
               )}
 
             <ResultPlayBox
@@ -2278,7 +2343,7 @@ export function ResultView({
                 data.isDraftSetup
                   ? 'Back to Form'
                   : data.isHostSetup && data.passed
-                    ? 'Open Challenge'
+                    ? 'Back to Challenge'
                     : 'Standings'
               }
               onBackHome={onBackHome}
@@ -2307,7 +2372,11 @@ export function ResultView({
             ? '🤝 Friend Ghost Saved'
             : '🤝 Friend Ghost Preview'
           : `🤝 Ghost 1v1 vs ${result.friendName}`,
-      headline: result.completed && result.timeMs !== null ? formatMs(result.timeMs) : 'TIME UP',
+      headline: result.leftEarly
+        ? 'LEFT EARLY'
+        : result.completed && result.timeMs !== null
+          ? formatMs(result.timeMs)
+          : 'TIME UP',
       subheadline:
         result.mode === 'record'
           ? `Room ${result.code}`
@@ -2931,16 +3000,27 @@ export function ResultView({
             onPreviewCard={() => void handleCopyMatchCard()}
             copyingCard={copyingCard}
             beatChallenge={
-              matchRichCardParams.timeMs
-                ? buildBeatPayload({
-                    name: selfPlayer.username,
-                    countryCode: selfPlayer.countryCode,
-                    timeMs: matchRichCardParams.timeMs,
-                    modeLabel: matchRichCardParams.challengeName,
-                    sequence: result.lastRoundSequence,
-                    keyLog: result.lastRoundKeyLog,
-                  })
-                : undefined
+              (() => {
+                const lastRoundTimeMs = match.roundHistory[match.roundHistory.length - 1]?.players[
+                  selfPlayer.userId
+                ]?.validTimeMs;
+                const roundBeatTimeMs =
+                  typeof lastRoundTimeMs === 'number' && lastRoundTimeMs > 0
+                    ? lastRoundTimeMs
+                    : !showCombinedSeriesTime
+                      ? matchRichCardParams.timeMs
+                      : null;
+                return roundBeatTimeMs
+                  ? buildBeatPayload({
+                      name: selfPlayer.username,
+                      countryCode: selfPlayer.countryCode,
+                      timeMs: roundBeatTimeMs,
+                      modeLabel: matchRichCardParams.challengeName,
+                      sequence: result.lastRoundSequence,
+                      keyLog: result.lastRoundKeyLog,
+                    })
+                  : undefined;
+              })()
             }
           />
 

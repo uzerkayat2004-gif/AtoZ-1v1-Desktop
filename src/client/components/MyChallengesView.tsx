@@ -57,7 +57,7 @@ type MyChallengesViewProps = {
   onToggleMusic?: (() => void) | undefined;
   soundMuted?: boolean | undefined;
   onToggleSound?: (() => void) | undefined;
-  onOpenChallenge: (challengeId: string) => void;
+  onOpenChallenge: (challengeId: string) => Promise<void> | void;
   onPlayHostSetupRun?: ((challengeId: string) => void) | undefined;
   onJoinByCode: (code: string) => Promise<void> | void;
   onCreateChallenge: (params: CreateCustomChallengeSubmitParams) => Promise<boolean> | void;
@@ -254,15 +254,19 @@ export function MyChallengesView({
 
   const handleCopyChallengeLink = async (
     item: MyChallengeSummary,
-    e: ReactMouseEvent<HTMLButtonElement>
+    _e: ReactMouseEvent<HTMLButtonElement>
   ) => {
-    const resolvedItem = await ensureItemHasPost(item, e.nativeEvent);
-    const payload = buildItemSharePayload(resolvedItem, todayPostUrl);
-    await copyTextToClipboard(payload.copyLink);
+    const payload = buildItemSharePayload(item, todayPostUrl);
+    const ok = await copyTextToClipboard(payload.copyLink);
+    void ensureItemHasPost(item);
+    if (!ok) {
+      showToast('Copy failed — use Share or copy code ' + item.joinCode + '.');
+      return;
+    }
     setCopiedId(item.challengeId);
     showToast({
       appearance: 'success',
-      text: `Copied invite + join code ${resolvedItem.joinCode}!`,
+      text: `Copied invite + join code ${item.joinCode}!`,
     });
     window.setTimeout(() => {
       setCopiedId((prev) => (prev === item.challengeId ? null : prev));
@@ -271,10 +275,10 @@ export function MyChallengesView({
 
   const handleShareChallenge = async (
     item: MyChallengeSummary,
-    e: ReactMouseEvent<HTMLButtonElement>
+    _e: ReactMouseEvent<HTMLButtonElement>
   ) => {
-    const resolvedItem = await ensureItemHasPost(item, e.nativeEvent);
-    await shareChallengeSummary(resolvedItem, todayPostUrl);
+    void ensureItemHasPost(item);
+    await shareChallengeSummary(item, todayPostUrl);
   };
 
   const handleCloseChallenge = async (challengeId: string) => {
@@ -290,9 +294,13 @@ export function MyChallengesView({
     }
   };
 
-  const handleOpen = (challengeId: string) => {
+  const handleOpen = async (challengeId: string) => {
     setOpeningId(challengeId);
-    onOpenChallenge(challengeId);
+    try {
+      await Promise.resolve(onOpenChallenge(challengeId));
+    } finally {
+      setOpeningId((prev) => (prev === challengeId ? null : prev));
+    }
   };
 
   const handleStartEdit = async (challengeId: string) => {

@@ -7,6 +7,7 @@ import tailwind from '@tailwindcss/vite';
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  base: './',
   root: resolve(rootDir, 'src/client'),
   envDir: rootDir,
   publicDir: resolve(rootDir, 'public'),

@@ -361,6 +361,8 @@ export class SoundEngine {
   private voicePlaying = false;
 
   private voicePlaySeq = 0;
+  private stingPlaySeq = 0;
+  private countdownTickSeq = 0;
   private resultSeqToken = 0;
   private captionSeq = 0;
   private captionListeners = new Set<(caption: ActiveVoiceCaption | null) => void>();
@@ -613,7 +615,7 @@ export class SoundEngine {
   }
 
   getAudioClockSec(): number | null {
-    return this.ctx ? this.ctx.currentTime : null;
+    return this.ctx && this.ctx.state === 'running' ? this.ctx.currentTime : null;
   }
 
   getOutputLatencySec(): number {
@@ -750,8 +752,7 @@ export class SoundEngine {
 
   private getPreviewGainVolume(): number {
     if (this.mix.masterMuted || this.tabHidden || !this.previewTrackId) return 0;
-    const base = this.mix.musicVolume > 0.05 ? this.mix.musicVolume : 0.35;
-    return Math.max(0, Math.min(1, base));
+    return Math.max(0, Math.min(1, this.mix.musicVolume));
   }
 
   private syncGains(): void {
@@ -822,20 +823,7 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  private async ensureResumedContext(): Promise<AudioContext | null> {
-    const ctx = this.ensureContext(true);
-    if (!ctx) return null;
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        return null;
-      }
-    }
-    return ctx.state === 'running' ? ctx : null;
-  }
-
-  private async ensureResumedContextWithin(timeoutMs: number): Promise<AudioContext | null> {
+  private async ensureResumedContext(timeoutMs = 350): Promise<AudioContext | null> {
     const ctx = this.ensureContext(true);
     if (!ctx) return null;
     if (ctx.state === 'running') return ctx;
@@ -1181,7 +1169,9 @@ export class SoundEngine {
     if (!this.unlocked || this.resolveDesiredPlayableTrackId() !== trackId) return;
     if (switchSeq !== this.lobbySwitchSeq) return;
 
-    const ctx = await this.ensureResumedContext();
+    const immediateCtx = this.ensureContext(true);
+    const ctx =
+      immediateCtx?.state === 'running' ? immediateCtx : await this.ensureResumedContext();
     if (
       !ctx ||
       !this.lobbyGain ||
@@ -1233,7 +1223,9 @@ export class SoundEngine {
       return false;
     }
 
-    const ctx = await this.ensureResumedContext();
+    const immediateCtx = this.ensureContext(true);
+    const ctx =
+      immediateCtx?.state === 'running' ? immediateCtx : await this.ensureResumedContext();
     if (!ctx || !this.previewGain || mySeq !== this.previewSeq) {
       if (mySeq === this.previewSeq) {
         this.setPreviewTrackId(null);
@@ -1590,8 +1582,10 @@ export class SoundEngine {
       startNode(cached);
       return;
     }
+    const capturedTickSeq = this.countdownTickSeq;
     const isSprite = typeof pick.startMs === 'number';
     void this.fetchDecodeBuffer(ctx, pick.file, !isSprite).then((res) => {
+      if (this.countdownTickSeq !== capturedTickSeq) return;
       if (res.buffer) {
         this.voiceBuffers.set(pick.file, res.buffer);
         startNode(res.buffer);
@@ -1631,7 +1625,7 @@ export class SoundEngine {
 
     const voiceCategory = COUNTDOWN_VOICE_MAP[stepRemaining];
     if (voiceCategory && this.mix.voiceEnabled) {
-      if (stepRemaining >= 3 || this.countdownTickRunActorId === null) {
+      if (this.countdownTickRunActorId === null || stepRemaining === 5 || stepRemaining === 3 && this.activeCountdownGoCount === 0 && !this.countdownTickRunActorId) {
         this.countdownTickRunActorId = this.advanceCountdownActor(false);
       }
       // Dedicated countdown voice channel: never shares currentVoiceSource so
@@ -1737,6 +1731,10 @@ export class SoundEngine {
   }
 
   cancelScheduledCountdown(opts?: { preserveGo?: boolean | undefined }): void {
+    this.countdownTickSeq += 1;
+    if (!opts?.preserveGo) {
+      this.countdownTickRunActorId = null;
+    }
     const preGo = this.scheduledCountdownPreGoSources;
     this.scheduledCountdownPreGoSources = [];
     for (const src of preGo) {
@@ -1783,7 +1781,7 @@ export class SoundEngine {
     this.cancelScheduledCountdown({ preserveGo: false });
     this.unlockFromGesture();
     const ctx = this.ensureContext(true);
-    if (!ctx || !this.sfxGain) return null;
+    if (!ctx || !this.sfxGain || ctx.state !== 'running') return null;
 
     const schedule = computeCountdownSchedule({
       ctxCurrentTimeSec: ctx.currentTime,
@@ -1925,6 +1923,7 @@ export class SoundEngine {
         const el = new Audio(resolveWebviewAssetUrl(SFX_FILES['elo_up']!));
         el.volume = Math.max(0, Math.min(1, this.mix.sfxVolume * 0.85));
         void el.play().catch(() => undefined);
+        return;
       } catch {
         // Fallback to WebAudio buffer below
       }
@@ -1968,6 +1967,7 @@ export class SoundEngine {
 
   cancelResultSequence(): void {
     this.resultSeqToken += 1;
+    this.stingPlaySeq += 1;
     this.stopStingJingle();
     this.stopActiveVoice();
   }
@@ -1978,8 +1978,14 @@ export class SoundEngine {
    */
   async playMusicJingle(kind: 'win' | 'lose' | 'pb'): Promise<void> {
     if (!this.isMusicAudible()) return;
-    const ctx = await this.ensureResumedContext();
-    if (!ctx || !this.musicGain) return;
+    const myResultToken = this.resultSeqToken;
+    const myStingToken = ++this.stingPlaySeq;
+    const immediateCtx = this.ensureContext(true);
+    const ctx =
+      immediateCtx?.state === 'running' ? immediateCtx : await this.ensureResumedContext();
+    if (!ctx || !this.musicGain || myStingToken !== this.stingPlaySeq || myResultToken !== this.resultSeqToken) {
+      return;
+    }
 
     this.stopStingJingle();
 
@@ -1989,7 +1995,9 @@ export class SoundEngine {
       buf = res.buffer;
       if (buf) this.musicBuffers.set(kind, buf);
     }
-    if (!buf || !this.musicGain) return;
+    if (!buf || !this.musicGain || myStingToken !== this.stingPlaySeq || myResultToken !== this.resultSeqToken) {
+      return;
+    }
 
     this.stingDuckActive = true;
     this.syncGains();
@@ -2023,8 +2031,10 @@ export class SoundEngine {
         src.start(0);
       });
     } finally {
-      this.stingDuckActive = false;
-      this.syncGains();
+      if (myStingToken === this.stingPlaySeq) {
+        this.stingDuckActive = false;
+        this.syncGains();
+      }
     }
   }
 
@@ -2630,10 +2640,13 @@ export class SoundEngine {
       };
     }
 
+    const immediateCtx = this.ensureContext(true);
     const ctx =
-      deadlineAtMs === null
-        ? await this.ensureResumedContext()
-        : await this.ensureResumedContextWithin(remainBudgetMs());
+      immediateCtx?.state === 'running'
+        ? immediateCtx
+        : deadlineAtMs === null
+          ? await this.ensureResumedContext()
+          : await this.ensureResumedContext(remainBudgetMs());
     if (mySeq !== this.voicePlaySeq) {
       return { ok: false, category, file: pick.file, lineId: pickKey, error: 'superseded' };
     }
@@ -2742,13 +2755,13 @@ export class SoundEngine {
           this.currentVoiceSource = null;
           this.currentVoiceNodeGain = null;
         }
-        if (mySeq === this.voicePlaySeq) {
+        if (mySeq === this.voicePlaySeq || !this.currentVoiceSource) {
           this.voiceDuckActive = false;
           this.setVoicePlaying(false);
           this.syncGains();
-          if (!opts?.suppressCaption) {
-            this.clearActiveCaption();
-          }
+        }
+        if (mySeq === this.voicePlaySeq && !opts?.suppressCaption) {
+          this.clearActiveCaption();
         }
         resolve();
       };

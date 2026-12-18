@@ -1,7 +1,10 @@
+import type { BeatChallengePayload } from '../../shared/beatChallenge';
 import { getUtcDayKey } from '../../shared/calendar';
 import { extractOffsetsFromKeyLog } from '../../shared/ghosts';
 import {
+  isValidBeatJoinCode,
   isValidChallengeJoinCode,
+  normalizeBeatJoinCode,
   normalizeChallengeJoinCode,
 } from '../../shared/shareLinks';
 import type {
@@ -237,14 +240,19 @@ export const apiClient = {
     const customLookupKey =
       postDataChallengeId?.trim() ||
       (isValidChallengeJoinCode(normOgInvite) ? normOgInvite : '');
+    const normBeatInvite = rawOgInvite ? normalizeBeatJoinCode(rawOgInvite) : '';
+    const beatLookupKey = isValidBeatJoinCode(normBeatInvite) ? normBeatInvite : '';
 
     try {
       const rm = await getRemoteMultiplayer();
       const claim = localStore.getLocalPlayerClaim();
-      const [cupSettled, challengeSettled] = await Promise.allSettled([
+      const [cupSettled, challengeSettled, beatSettled] = await Promise.allSettled([
         rm.remoteMultiplayer.fetchCupState(base.postDayKey, claim),
         customLookupKey
           ? fetchAndHydrateRemoteCustomChallenge(customLookupKey)
+          : Promise.resolve(null),
+        beatLookupKey
+          ? rm.remoteMultiplayer.fetchBeatChallenge(beatLookupKey).catch(() => null)
           : Promise.resolve(null),
       ]);
 
@@ -263,6 +271,13 @@ export const apiClient = {
           inviteRoomCode: null,
           postCustomChallengeId: challengeSettled.value.challenge.id,
           customChallenge: challengeSettled.value.view,
+        };
+      }
+
+      if (beatSettled.status === 'fulfilled' && beatSettled.value?.beat) {
+        base = {
+          ...base,
+          inviteRoomCode: null,
         };
       }
     } catch {
@@ -343,7 +358,7 @@ export const apiClient = {
         void syncServerClock(res.serverNow);
         return res;
       } catch (err) {
-        if (!isCupFallbackError(err, rm)) throw err;
+        if (activeCupBackend.get(key) === 'server' || !isCupFallbackError(err, rm)) throw err;
       }
     }
     return localStore.getCupMatchState(matchId, dk);
@@ -364,7 +379,7 @@ export const apiClient = {
         void syncServerClock(res.serverNow);
         return res;
       } catch (err) {
-        if (!isCupFallbackError(err, rm)) throw err;
+        if (activeCupBackend.get(key) === 'server' || !isCupFallbackError(err, rm)) throw err;
       }
     }
     return localStore.readyCupMatch(matchId, dk);
@@ -386,7 +401,7 @@ export const apiClient = {
         void syncServerClock(res.serverNow);
         return res;
       } catch (err) {
-        if (!isCupFallbackError(err, rm)) throw err;
+        if (activeCupBackend.get(key) === 'server' || !isCupFallbackError(err, rm)) throw err;
       }
     }
     return localStore.startCupRound(matchId, round, dk);
@@ -436,7 +451,7 @@ export const apiClient = {
         }
         return res;
       } catch (err) {
-        if (!isCupFallbackError(err, rm)) throw err;
+        if (activeCupBackend.get(key) === 'server' || !isCupFallbackError(err, rm)) throw err;
       }
     }
     const localRes = await localStore.finishCupRound(body);
@@ -464,6 +479,7 @@ export const apiClient = {
         }
         return res;
       } catch (err) {
+        if (key && activeCupBackend.get(key) === 'server') throw err;
         if (!isCupFallbackError(err, rm)) throw err;
       }
     }
@@ -717,6 +733,7 @@ export const apiClient = {
   },
 
   async leaveRoom(code: string): Promise<{ ok: boolean }> {
+    await localStore.leaveRoom(code);
     if (!isRemoteMultiplayerConfigured() || !serverReachable) {
       return { ok: true };
     }
@@ -996,6 +1013,40 @@ export const apiClient = {
 
   async startLiveCustomChallenge(challengeId: string): Promise<{ view: CustomChallengeView }> {
     const res = await localStore.startLiveCustomChallenge(challengeId);
+    if (isRemoteMultiplayerConfigured()) {
+      try {
+        const challenge = localStore.getStoredCustomChallengeRaw(challengeId);
+        if (challenge) {
+          const rm = await getRemoteMultiplayer();
+          const claim = localStore.getLocalPlayerClaim();
+          const remoteRoom = await rm.remoteMultiplayer.createRoom(
+            {
+              sequenceMode: 'classic',
+              seriesFormat: 3,
+              ...(challenge.taunts ? { taunts: challenge.taunts } : {}),
+              customRule: {
+                challengeId: challenge.id,
+                ruleLabel: challenge.ruleLabel,
+                sequence: challenge.sequence,
+                limitMs: challenge.limitMs,
+                clickOnly: challenge.clickOnly,
+                suddenDeath: challenge.suddenDeath,
+                blackoutImmediate: challenge.blackoutImmediate,
+                mirrored: challenge.mirrored,
+              },
+            },
+            claim
+          );
+          serverReachable = true;
+          if (remoteRoom?.code) {
+            const withRoom = { ...challenge, liveRoomCode: remoteRoom.code };
+            localStore.hydrateCustomChallengeFromServer(withRoom);
+          }
+        }
+      } catch {
+        // Fallback preserves local live-racing state
+      }
+    }
     const syncedView = await syncCustomChallengeToServerBestEffort(challengeId, {
       mergeRemoteEntries: true,
     });
@@ -1076,6 +1127,19 @@ export const apiClient = {
         localStore.getStoredCustomChallengeRaw(challengeId) ??
         (await fetchAndHydrateRemoteCustomChallenge(challengeId))?.challenge;
       if (challenge) {
+        if (challenge.liveRoomCode) {
+          const rm = await getRemoteMultiplayer();
+          const claim = localStore.getLocalPlayerClaim();
+          try {
+            const status = await rm.remoteMultiplayer.getRoomStatus(challenge.liveRoomCode, claim);
+            if (status?.room && !status.room.matchId && status.room.host.userId !== claim.userId) {
+              const { view } = await localStore.getCustomChallenge(challenge.id);
+              return { roomCode: status.room.code, view };
+            }
+          } catch {
+            // Room expired; allocate a fresh live custom room below
+          }
+        }
         const rm = await getRemoteMultiplayer();
         const claim = localStore.getLocalPlayerClaim();
         const remoteRoom = await rm.remoteMultiplayer.createRoom(
@@ -1083,12 +1147,35 @@ export const apiClient = {
             sequenceMode: 'classic',
             seriesFormat: 3,
             ...(challenge.taunts ? { taunts: challenge.taunts } : {}),
+            customRule: {
+              challengeId: challenge.id,
+              ruleLabel: challenge.ruleLabel,
+              sequence: challenge.sequence,
+              limitMs: challenge.limitMs,
+              clickOnly: challenge.clickOnly,
+              suddenDeath: challenge.suddenDeath,
+              blackoutImmediate: challenge.blackoutImmediate,
+              mirrored: challenge.mirrored,
+            },
           },
           claim
         );
         serverReachable = true;
         if (remoteRoom?.code) {
-          const { view } = await localStore.getCustomChallenge(challenge.id);
+          const updated: CustomChallenge = { ...challenge, liveRoomCode: remoteRoom.code };
+          let view = localStore.hydrateCustomChallengeFromServer(updated);
+          try {
+            const synced = await rm.remoteMultiplayer.syncCustomChallengeAttempt(
+              challenge.id,
+              { liveRoomCode: remoteRoom.code },
+              claim
+            );
+            if (synced?.challenge) {
+              view = localStore.hydrateCustomChallengeFromServer(synced.challenge);
+            }
+          } catch {
+            // Keep local room code even if challenge attempt sync fails
+          }
           return { roomCode: remoteRoom.code, view };
         }
       }
@@ -1096,6 +1183,30 @@ export const apiClient = {
       // Fall back to local room result
     }
     return localStore.requestLiveCustomChallenge(challengeId);
+  },
+
+  async createBeatChallenge(
+    beat: BeatChallengePayload
+  ): Promise<{ code: string; beat: BeatChallengePayload } | null> {
+    if (!isRemoteMultiplayerConfigured()) return null;
+    try {
+      const rm = await getRemoteMultiplayer();
+      return await rm.remoteMultiplayer.createBeatChallenge(beat);
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchBeatChallenge(
+    code: string
+  ): Promise<{ code: string; beat: BeatChallengePayload } | null> {
+    if (!isRemoteMultiplayerConfigured()) return null;
+    try {
+      const rm = await getRemoteMultiplayer();
+      return await rm.remoteMultiplayer.fetchBeatChallenge(code);
+    } catch {
+      return null;
+    }
   },
 
   async finishCustomChallenge(body: {
@@ -1108,6 +1219,7 @@ export const apiClient = {
     deferHostLock?: boolean | undefined;
   }): Promise<{
     accepted: boolean;
+    reason?: string | undefined;
     isHostSetup: boolean;
     isHostReplay?: boolean | undefined;
     hostReclaimedCrown?: boolean | undefined;

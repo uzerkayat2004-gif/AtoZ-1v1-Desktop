@@ -531,7 +531,8 @@ export class MatchDO extends DurableObject<Env> {
     }
 
     if (parsed.type === 'auth') {
-      const claims = await verifyPlayerToken(parsed.token, this.env, this.lastWsUrl);
+      const authUrl = this.lastWsUrl ?? (await this.ctx.storage.get<string>('lastWsUrl'));
+      const claims = await verifyPlayerToken(parsed.token, this.env, authUrl);
       if (!claims || !match.playerIds.includes(claims.userId)) {
         recordFoul('unauthorized_token');
         return;
@@ -633,7 +634,9 @@ export class MatchDO extends DurableObject<Env> {
     }
 
     if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
-      this.lastWsUrl = request.url;
+      const wsUrl = request.headers.get('X-Forwarded-Url') ?? request.url;
+      this.lastWsUrl = wsUrl;
+      await this.ctx.storage.put('lastWsUrl', wsUrl);
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
       this.ctx.acceptWebSocket(server);
@@ -866,29 +869,36 @@ export class MatchDO extends DurableObject<Env> {
     if (url.pathname === '/forfeit' && request.method === 'POST') {
       const now = Date.now();
       if (match.status !== 'finished' && match.status !== 'cancelled') {
-        const [p1, p2] = match.players;
-        const opp = match.players.find((p) => p.userId !== callerId);
-        match.status = 'finished';
-        match.winnerUserId = opp?.userId ?? null;
-        match.reason = 'Forfeited';
-        if (match.mode === 'ranked' && !match.unrankedBotFallback && match.winnerUserId) {
-          const p1Won = match.winnerUserId === p1.userId;
-          match.eloChanges = {
-            [p1.userId]: buildServerEloChangeSummary({
-              playerElo: p1.rating,
-              opponentElo: p2.rating,
-              won: p1Won,
-              isSweepWin: false,
-              isBot: p2.isBot,
-            }),
-            [p2.userId]: buildServerEloChangeSummary({
-              playerElo: p2.rating,
-              opponentElo: p1.rating,
-              won: !p1Won,
-              isSweepWin: false,
-              isBot: p1.isBot,
-            }),
-          };
+        if (match.status === 'ready-check') {
+          match.status = 'cancelled';
+          match.winnerUserId = null;
+          match.reason = 'Cancelled during ready check';
+        } else {
+          const [p1, p2] = match.players;
+          const opp = match.players.find((p) => p.userId !== callerId);
+          match.status = 'finished';
+          match.winnerUserId = opp?.userId ?? null;
+          match.reason = 'Forfeited';
+          match.rematchDeadlineAt = now + LIVE_MATCH_CONFIG.rematchWindowMs;
+          if (match.mode === 'ranked' && !match.unrankedBotFallback && match.winnerUserId) {
+            const p1Won = match.winnerUserId === p1.userId;
+            match.eloChanges = {
+              [p1.userId]: buildServerEloChangeSummary({
+                playerElo: p1.rating,
+                opponentElo: p2.rating,
+                won: p1Won,
+                isSweepWin: false,
+                isBot: p2.isBot,
+              }),
+              [p2.userId]: buildServerEloChangeSummary({
+                playerElo: p2.rating,
+                opponentElo: p1.rating,
+                won: !p1Won,
+                isSweepWin: false,
+                isBot: p1.isBot,
+              }),
+            };
+          }
         }
         await this.saveMatch(match);
         await this.scheduleNextAlarm(match);
@@ -955,6 +965,7 @@ export class MatchDO extends DurableObject<Env> {
           sequenceMode: match.sequenceMode,
           seriesFormat: match.seriesFormat,
           taunts: match.taunts,
+          ...(match.customRule ? { customRule: match.customRule } : {}),
           startImmediately: true,
         };
         const stub = this.env.MATCH.get(this.env.MATCH.idFromName(rematchId));

@@ -117,11 +117,13 @@ function PlayerNameChip({
 function BracketMatchCard({
   match,
   viewerId,
+  startingMatch,
   onWatch,
   onPlay,
 }: {
   match: CupMatch;
   viewerId: string | null;
+  startingMatch?: boolean | undefined;
   onWatch: (m: CupMatch) => void;
   onPlay?: ((m: CupMatch) => void) | undefined;
 }) {
@@ -153,7 +155,7 @@ function BracketMatchCard({
   return (
     <div
       onClick={() => {
-        if (playableNow && onPlay) onPlay(match);
+        if (playableNow && onPlay && !startingMatch) onPlay(match);
         else if (watchable) onWatch(match);
       }}
       className={`rounded-2xl border p-2.5 transition ${
@@ -208,11 +210,12 @@ function BracketMatchCard({
           ) : playableNow ? (
             <button
               type="button"
+              disabled={startingMatch}
               onClick={(e) => {
                 e.stopPropagation();
-                onPlay?.(match);
+                if (!startingMatch) onPlay?.(match);
               }}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 font-mono text-[9.5px] font-extrabold text-[var(--color-accent-ink)]"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 font-mono text-[9.5px] font-extrabold text-[var(--color-accent-ink)] disabled:opacity-60"
               data-testid="cup-match-inline-play-btn"
             >
               <Play className="h-2.5 w-2.5 fill-current" />
@@ -329,11 +332,13 @@ function BracketMatchCard({
 function GslGroupCard({
   group,
   viewerId,
+  startingMatch,
   onWatch,
   onPlay,
 }: {
   group: CupGroup;
   viewerId: string | null;
+  startingMatch?: boolean | undefined;
   onWatch: (m: CupMatch) => void;
   onPlay?: ((m: CupMatch) => void) | undefined;
 }) {
@@ -393,6 +398,7 @@ function GslGroupCard({
             key={m.matchId}
             match={m}
             viewerId={viewerId}
+            startingMatch={startingMatch}
             onWatch={onWatch}
             onPlay={onPlay}
           />
@@ -400,6 +406,27 @@ function GslGroupCard({
       </div>
     </div>
   );
+}
+
+function getChampionBestCupSplitMs(cup: CupTournamentView | null): number | null {
+  if (!cup?.champion) return null;
+  const champId = cup.champion.userId;
+  const allMatches = [
+    ...cup.playoffMatches.filter((m) => m.roundKind === 'final'),
+    ...cup.playoffMatches.filter((m) => m.roundKind !== 'final'),
+    ...cup.groups.flatMap((g) => g.matches),
+  ];
+  for (const m of allMatches) {
+    if (m.p1?.userId !== champId && m.p2?.userId !== champId) continue;
+    const isP1 = m.p1?.userId === champId;
+    const times = m.rounds
+      .map((r) => (isP1 ? r.p1.timeMs : r.p2.timeMs))
+      .filter((t): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0);
+    if (times.length > 0) {
+      return Math.min(...times);
+    }
+  }
+  return null;
 }
 
 export function CupView({
@@ -508,6 +535,7 @@ export function CupView({
 
   const handleShareChampCard = async () => {
     if (!profile || !cup?.champion) return;
+    const champBestSplitMs = getChampionBestCupSplitMs(cup) ?? profile.sprintPbMs;
     setCopyingCard(true);
     setShareOpen(true);
     const params: ShareCardParams = {
@@ -516,7 +544,7 @@ export function CupView({
       avatarUrl: profile.avatarUrl,
       countryCode: profile.countryCode,
       challengeName: 'Daily Cup Champion',
-      timeMs: profile.sprintPbMs,
+      timeMs: champBestSplitMs,
       streak: profile.streak,
       cupWinsCount: (profile.cupWins ?? 0) || 1,
       postNumber,
@@ -1207,6 +1235,7 @@ export function CupView({
                     key={g.groupIndex}
                     group={g}
                     viewerId={viewerId}
+                    startingMatch={startingMatch}
                     onWatch={setWatchingMatch}
                     onPlay={onPlayMatch}
                   />
@@ -1242,6 +1271,7 @@ export function CupView({
                                   <BracketMatchCard
                                     match={m}
                                     viewerId={viewerId}
+                                    startingMatch={startingMatch}
                                     onWatch={setWatchingMatch}
                                     onPlay={onPlayMatch}
                                   />
@@ -1297,6 +1327,7 @@ export function CupView({
                             key={m.matchId}
                             match={m}
                             viewerId={viewerId}
+                            startingMatch={startingMatch}
                             onWatch={setWatchingMatch}
                             onPlay={onPlayMatch}
                           />
@@ -1319,37 +1350,40 @@ export function CupView({
         />
       )}
 
-      {profile && (
-        <ShareCardModal
-          open={shareOpen}
-          previewUrl={shareUrl}
-          statusMessage={shareStatus}
-          copying={copyingCard}
-          imageSpec={{
-            resultKey: `cup-champ:${cup.dayKey}:${profile.userId}`,
-            badge: '🏆 Daily Cup Champion',
-            headline: profile.sprintPbMs ? formatMs(profile.sprintPbMs) : 'CHAMPION',
-            subheadline: `${profile.username} won the Daily Cup`,
-            stats: [{ label: 'Cup Wins', value: String((profile.cupWins ?? 0) || 1) }],
-            shareText: `🏆 Won today's AtoZ Daily Cup (${cup.dayKey})!`,
-            postUrl: todayPostUrl,
-            richCardParams: {
-              variant: 'cup',
-              username: profile.username,
-              avatarUrl: profile.avatarUrl,
-              countryCode: profile.countryCode,
-              challengeName: 'Daily Cup Champion',
-              timeMs: profile.sprintPbMs,
-              streak: profile.streak,
-              cupWinsCount: (profile.cupWins ?? 0) || 1,
-              postNumber,
-              theme,
-            },
-          }}
-          onCopyAgain={() => void handleShareChampCard()}
-          onClose={() => setShareOpen(false)}
-        />
-      )}
+      {profile && (() => {
+        const champBestSplitMs = getChampionBestCupSplitMs(cup) ?? profile.sprintPbMs;
+        return (
+          <ShareCardModal
+            open={shareOpen}
+            previewUrl={shareUrl}
+            statusMessage={shareStatus}
+            copying={copyingCard}
+            imageSpec={{
+              resultKey: `cup-champ:${cup.dayKey}:${profile.userId}`,
+              badge: '🏆 Daily Cup Champion',
+              headline: champBestSplitMs ? formatMs(champBestSplitMs) : 'CHAMPION',
+              subheadline: `${profile.username} won the Daily Cup`,
+              stats: [{ label: 'Cup Wins', value: String((profile.cupWins ?? 0) || 1) }],
+              shareText: `🏆 Won today's AtoZ Daily Cup (${cup.dayKey})!`,
+              postUrl: todayPostUrl,
+              richCardParams: {
+                variant: 'cup',
+                username: profile.username,
+                avatarUrl: profile.avatarUrl,
+                countryCode: profile.countryCode,
+                challengeName: 'Daily Cup Champion',
+                timeMs: champBestSplitMs,
+                streak: profile.streak,
+                cupWinsCount: (profile.cupWins ?? 0) || 1,
+                postNumber,
+                theme,
+              },
+            }}
+            onCopyAgain={() => void handleShareChampCard()}
+            onClose={() => setShareOpen(false)}
+          />
+        );
+      })()}
     </div>
   );
 }

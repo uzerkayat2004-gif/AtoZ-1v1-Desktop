@@ -164,6 +164,7 @@ export type CustomChallengeStartPayload = {
 
 export type CustomChallengeFinishPayload = {
   accepted: boolean;
+  reason?: string | undefined;
   isHostSetup: boolean;
   isDraftSetup?: boolean | undefined;
   isHostReplay?: boolean | undefined;
@@ -224,7 +225,9 @@ export type ArenaSession =
       kind: 'friend-ghost';
       raceKey: string;
       code: string;
+      friendUserId?: string | undefined;
       friendName: string;
+      friendAvatarUrl?: string | null | undefined;
       friendGhost: GhostRun | null;
       mode: 'race' | 'record';
       sequenceMode: SequenceMode;
@@ -296,7 +299,9 @@ type ArenaViewProps = {
     code: string;
     mode: 'race' | 'record';
     sequenceMode: SequenceMode;
+    friendUserId?: string | undefined;
     friendName: string;
+    friendAvatarUrl?: string | null | undefined;
     friendGhost: GhostRun | null;
     timeMs: number | null;
     won: boolean | null;
@@ -1337,7 +1342,7 @@ function ArenaRoundRunner({
                   10
                 : computeAccuracy(stateSnapshot.cursor, stateSnapshot.mistakes);
             onCupComplete(res.finishResponse, {
-              bestSplitMs: validTimes.length > 0 ? Math.min(...validTimes) : activeCup.limitMs,
+              bestSplitMs: validTimes.length > 0 ? Math.min(...validTimes) : 0,
               avgAccuracyPct: avgAcc,
               lastRoundSequence: stateSnapshot.sequence,
               lastRoundKeyLog: stateSnapshot.keyLog,
@@ -1579,7 +1584,7 @@ function ArenaRoundRunner({
         stateSnapshot.startTimeMs !== null && stateSnapshot.finishTimeMs !== null
           ? Math.max(100, lastKeyMs ?? Math.round(stateSnapshot.finishTimeMs - stateSnapshot.startTimeMs))
           : null;
-      const acc = computeAccuracy(stateSnapshot.sequence.length, stateSnapshot.mistakes);
+      const acc = computeAccuracy(stateSnapshot.cursor, stateSnapshot.mistakes);
 
       const exec = async () => {
         setSubmitting(true);
@@ -1598,7 +1603,9 @@ function ArenaRoundRunner({
             code: session.code,
             mode: session.mode,
             sequenceMode: session.sequenceMode,
+            friendUserId: session.friendUserId ?? session.friendGhost?.userId,
             friendName: session.friendName,
+            friendAvatarUrl: session.friendAvatarUrl ?? session.friendGhost?.avatarUrl ?? null,
             friendGhost: session.friendGhost,
             timeMs: completed ? elapsed : null,
             won,
@@ -3682,11 +3689,14 @@ function ArenaRoundRunner({
   const pressureTrailing =
     isPressureMode && typingState.phase === 'racing' && typingState.cursor < rivalCursor;
 
-  const twistBlackoutActive =
+    const twistBlackoutActive =
     (session.kind === 'twist' &&
       session.twistSession.twist.blackoutAfterMs !== null &&
       typingState.phase === 'racing' &&
       elapsedMs >= session.twistSession.twist.blackoutAfterMs) ||
+    (session.kind === 'live-match' &&
+      Boolean(liveMatch?.blackoutImmediate) &&
+      typingState.phase === 'racing') ||
     (session.kind === 'custom-challenge' &&
       session.customSession.blackoutImmediate &&
       typingState.phase === 'racing') ||
@@ -4363,7 +4373,12 @@ function ArenaRoundRunner({
               />
             </div>
             <span className="font-mono text-xs font-bold text-ink" data-testid="self-lane-progress">
-              {oppPlayer && session.kind !== 'twist' ? `${selfScore} · ` : ''}
+              {oppPlayer &&
+              (session.kind === 'live-match' ||
+                session.kind === 'cup-match' ||
+                session.kind === 'bot-dojo')
+                ? `${selfScore} · `
+                : ''}
               {countdownSprint
                 ? `${displaySelfCursor} ${displaySelfCursor === 1 ? 'letter' : 'letters'}`
                 : `${displaySelfCursor}/${displayTotalLetters}`}
@@ -4393,7 +4408,11 @@ function ArenaRoundRunner({
                 on {displayRivalLetter}
               </span>
               <span className="font-mono text-xs font-bold text-ink-2" data-testid="opp-lane-progress">
-                {session.kind !== 'twist' ? `${oppScore} · ` : ''}
+                {session.kind === 'live-match' ||
+                session.kind === 'cup-match' ||
+                session.kind === 'bot-dojo'
+                  ? `${oppScore} · `
+                  : ''}
                 {displayRivalCursor}/{displayTotalLetters}
               </span>
             </div>

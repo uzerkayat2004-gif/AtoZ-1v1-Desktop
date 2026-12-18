@@ -989,12 +989,13 @@ export class CupDO extends DurableObject<Env> {
 
     if (url.pathname === '/summary' && request.method === 'GET') {
       const topRow = this.computeDailyStandings(null)[0] ?? null;
+      const crownedChamp = topRow && topRow.isChampion ? topRow : null;
       return internalJson({
         dayKey: this.dayKey,
-        champion: topRow
+        champion: crownedChamp
           ? {
               dayKey: this.dayKey,
-              username: topRow.username,
+              username: crownedChamp.username,
               isBot: false,
             }
           : null,

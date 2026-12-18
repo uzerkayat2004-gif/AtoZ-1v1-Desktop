@@ -161,7 +161,9 @@ export type DuelChallengeSpec = {
   streakTarget?: number | undefined;
   clickOnly?: boolean | undefined;
   mirrored?: boolean | undefined;
+  blackoutImmediate?: boolean | undefined;
   suddenDeath?: boolean | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
   handicapEnabled?: boolean | undefined;
   tugOfWar?: boolean | undefined;
   stealOnMistake?: boolean | undefined;
@@ -1014,9 +1016,21 @@ export type CustomChallengeParticipant = {
   requestedAt: number;
 };
 
+export type CustomChallengeRuleSnapshot = {
+  challengeId?: string | undefined;
+  ruleLabel: string;
+  sequence: string[];
+  limitMs: number;
+  clickOnly: boolean;
+  suddenDeath: boolean;
+  blackoutImmediate: boolean;
+  mirrored: boolean;
+};
+
 export type CustomChallenge = {
   id: string;
   joinCode?: string | undefined;
+  liveRoomCode?: string | null | undefined;
   postId?: string | null | undefined;
   postUrl?: string | null | undefined;
   dayKey: string;
@@ -1363,7 +1377,9 @@ export type MatchState = {
   roundLimitMs: number;
   clickOnly?: boolean | undefined;
   mirrored?: boolean | undefined;
+  blackoutImmediate?: boolean | undefined;
   suddenDeath?: boolean | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
   handicapEnabled?: boolean | undefined;
   handicapMsByUser?: Record<string, number> | undefined;
   tugOfWar?: boolean | undefined;
@@ -1425,6 +1441,7 @@ export type FriendRoomCreateRequest = {
   sequenceMode: SequenceMode;
   seriesFormat: 3 | 5;
   taunts?: FriendTauntConfig | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
 };
 
 export type FriendRoom = {
@@ -1438,6 +1455,7 @@ export type FriendRoom = {
   hostGhost?: GhostRun | undefined;
   guestGhost?: GhostRun | undefined;
   taunts?: FriendTauntConfig | undefined;
+  customRule?: CustomChallengeRuleSnapshot | undefined;
 };
 
 export type RealtimeUserEvent =

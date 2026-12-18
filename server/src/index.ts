@@ -226,6 +226,35 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         return jsonResponse({ error: tauntRes.error }, 400, request, env);
       }
 
+      const rawCustom = parsed.data.customRule;
+      const sanitizedCustomRule =
+        rawCustom &&
+        Array.isArray(rawCustom.sequence) &&
+        rawCustom.sequence.length >= 4 &&
+        rawCustom.sequence.length <= 120
+          ? {
+              ...(typeof rawCustom.challengeId === 'string' && rawCustom.challengeId.trim()
+                ? { challengeId: rawCustom.challengeId.trim().slice(0, 80) }
+                : {}),
+              ruleLabel:
+                (typeof rawCustom.ruleLabel === 'string' ? rawCustom.ruleLabel : 'Custom')
+                  .replace(/[\u0000-\u001F\u007F<>]/g, '')
+                  .trim()
+                  .slice(0, 60) || 'Custom',
+              sequence: rawCustom.sequence
+                .filter((ch): ch is string => typeof ch === 'string' && /^[A-Z]$/.test(ch))
+                .slice(0, 120),
+              limitMs: Math.max(
+                5000,
+                Math.min(120_000, Math.round(Number(rawCustom.limitMs) || 30_000))
+              ),
+              clickOnly: Boolean(rawCustom.clickOnly || rawCustom.mirrored),
+              suddenDeath: Boolean(rawCustom.suddenDeath),
+              blackoutImmediate: Boolean(rawCustom.blackoutImmediate),
+              mirrored: Boolean(rawCustom.mirrored),
+            }
+          : undefined;
+
       for (let attempt = 0; attempt < 4; attempt++) {
         const fullCode = generateChallengeJoinCode();
         const code = fullCode.slice(0, FRIEND_ROOM_CONFIG.codeLength);
@@ -236,6 +265,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
           sequenceMode,
           seriesFormat,
           taunts: tauntRes.value,
+          ...(sanitizedCustomRule && sanitizedCustomRule.sequence.length >= 4
+            ? { customRule: sanitizedCustomRule }
+            : {}),
         };
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
         const res = await stub.fetch('http://do/init', {
@@ -260,7 +292,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       const stub = env.ROOM.get(env.ROOM.idFromName(code));
 
       if (sub === '/ws' && isWs) {
-        return stub.fetch(new Request('http://do/ws', request));
+        const wsHeaders = new Headers(request.headers);
+        wsHeaders.set('X-Forwarded-Url', request.url);
+        return stub.fetch(new Request('http://do/ws', { headers: wsHeaders }));
       }
 
       const userId = await requireAuthUser(request, env);
@@ -321,7 +355,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       const stub = env.MATCH.get(env.MATCH.idFromName(matchId));
 
       if (action === '/ws' && isWs) {
-        return stub.fetch(new Request('http://do/ws', request));
+        const wsHeaders = new Headers(request.headers);
+        wsHeaders.set('X-Forwarded-Url', request.url);
+        return stub.fetch(new Request('http://do/ws', { headers: wsHeaders }));
       }
 
       const userId = await requireAuthUser(request, env);
@@ -574,6 +610,32 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         );
         return forwardJson(doRes, request, env);
       }
+    }
+
+    // Beat-My-Time Challenge short codes (ChallengeDO SQLite for OpenGame ?join=BT... sharing)
+    if (url.pathname === '/api/beats' && request.method === 'POST') {
+      const rl = checkIsolateRateLimit(`beats:${clientIp}`, 30, 60_000);
+      if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec, request, env);
+      const bodyText = await readBoundedText(request, 8192);
+      if (!bodyText.ok) return jsonResponse({ error: bodyText.error }, bodyText.status, request, env);
+      const stub = env.CHALLENGE.get(env.CHALLENGE.idFromName('global'));
+      const doRes = await stub.fetch('http://do/beats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyText.text,
+      });
+      return forwardJson(doRes, request, env);
+    }
+
+    const beatRoute = /^\/api\/beats\/([^/]+)$/.exec(url.pathname);
+    if (beatRoute && request.method === 'GET') {
+      const decoded = safeDecodeURIComponent(beatRoute[1]!);
+      if (!decoded) return jsonResponse({ error: 'Invalid beat code.' }, 400, request, env);
+      const stub = env.CHALLENGE.get(env.CHALLENGE.idFromName('global'));
+      const doRes = await stub.fetch(`http://do/beats/${encodeURIComponent(decoded.trim())}`, {
+        method: 'GET',
+      });
+      return forwardJson(doRes, request, env);
     }
 
     return jsonResponse({ error: 'Route not found.' }, 404, request, env);
